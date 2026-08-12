@@ -1,0 +1,144 @@
+# ==============================================================================
+# FLOPOCO GENERATOR ARTIFACTS
+# ==============================================================================
+# FloPoCo temporary outputs, build caches, and pipeline reports
+flopoco.log
+flopoco.vhdl
+flopoco.v
+*.flopoco
+flopoco_target.xml
+flopoco_pipeline.dot
+flopoco_pipeline.png
+flopoco_pipeline.pdf
+
+# ==============================================================================
+# MODELSIM / QUESTASIM SIMULATION ARTIFACTS
+# ==============================================================================
+# ModelSim / QuestaSim workspace, compiled libraries, and transcript logs
+work/
+msim/
+simulation/
+transcript
+vsim.wlf
+*.wlf
+*.mpf
+modelsim.ini
+
+# ModelSim / QuestaSim coverage and debug dumps
+*.ucdb
+covhtmlreport/
+vsim.dbg
+vsim_stacktrace.vstf
+
+# ==============================================================================
+# COCOTB & PYTHON VERIFICATION ARTIFACTS
+# ==============================================================================
+# cocotb build directories and simulation logs
+sim_build/
+results.xml
+*.log
+*.pkr
+
+# Python bytecode, cache, and virtual environments
+__pycache__/
+*.py[cod]
+*$py.class
+.venv/
+env/
+venv/
+ENV/
+
+# Pytest & Coverage artifacts
+.pytest_cache/
+.coverage
+.coverage.*
+htmlcov/
+*.cover
+
+# ==============================================================================
+# QUARTUS PRIME & INTEL FPGA BUILD ARTIFACTS
+# ==============================================================================
+# Quartus compilation/synthesis databases and output files
+db/
+incremental_db/
+hc_db/
+greybox_tmp/
+*.qws
+*.qpf.bak
+*.qsf.bak
+*.cmp.xml
+*.sopc_builder/
+*.rpt
+*.smsg
+*.summary
+*.jdi
+*.pin
+*.done
+*.sld
+
+# Bitstreams and Programming Files
+*.sof
+*.pof
+*.jam
+*.jbc
+*.rbf
+*.ttf
+
+# Platform Designer (Qsys) generated files
+*.qsys.bak
+*_generation.rpt
+*_generation.sh
+/sp_tmp/
+
+# ==============================================================================
+# OTHER SIMULATION ARTIFACTS (Verilator / Icarus / GTKWave)
+# ==============================================================================
+obj_dir/
+*.vcd
+*.fst
+*.ghw
+a.out
+
+# ==============================================================================
+# AVR / ARDUINO / EMBEDDED C BUILD ARTIFACTS
+# ==============================================================================
+# AVR-GCC / Make build outputs
+*.o
+*.obj
+*.elf
+*.hex
+*.eep
+*.lst
+*.lss
+*.sym
+*.map
+*.s
+*.d
+
+# Arduino IDE compilation outputs
+build/
+*.gen.cpp
+
+# Microchip / Atmel Studio
+.atmelstart/
+Debug/
+Release/
+*.atsln
+*.atp
+*.o.d
+
+# ==============================================================================
+# SYSTEM, IDE & OS TEMPORARIES
+# ==============================================================================
+# VS Code
+.vscode/*
+!.vscode/settings.json
+!.vscode/tasks.json
+!.vscode/launch.json
+!.vscode/extensions.json
+*.code-workspace
+
+# OS Generated Files
+.DS_Store
+Thumbs.db
+ehthumbs.db
