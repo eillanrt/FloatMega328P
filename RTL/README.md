@@ -1,4 +1,4 @@
-# RTL Director
+# RTL Directory
 
 This directory contains the synthesizable Register-Transfer Level (RTL) source code for the MegaFloat328P coprocessor.
 

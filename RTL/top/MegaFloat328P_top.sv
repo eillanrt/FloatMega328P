@@ -1,6 +1,6 @@
 // TOP Module
 
-module MegaFloat328P();
+module FloatMega328P_top();
 
 
 endmodule

@@ -1,4 +1,4 @@
-# MegaFloat328P Specifications
+# FloatMega328P Specifications
 
 Based on our transcipt. Still to be discussed by the authors.
 
