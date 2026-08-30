@@ -17,7 +17,7 @@ void FloatMega328P::send_64(uint64_t data) {
 
     // Send MSB first (Big-Endian) down to LSB
     for (int8_t i = 7; i >= 0; i--) {
-        SPI::transfer_8_bit(byte_ptr[i]);
+        SPI::send_8_bit(byte_ptr[i]);
     }
 }
 
@@ -27,7 +27,7 @@ uint64_t FloatMega328P::receive_64() {
 
     // Receive MSB first (Big-Endian) from FPGA
     for (int8_t i = 7; i >= 0; i--) {
-        byte_ptr[i] = SPI::transfer_8_bit(0x00);
+        byte_ptr[i] = SPI::receive_8_bit();
     }
 
     return result;
@@ -36,21 +36,42 @@ uint64_t FloatMega328P::receive_64() {
 uint64_t FloatMega328P::execute(uint64_t A, uint64_t B, FPU_OP_CODE op_code) {
     uint64_t result = 0;
 
-    // Select the FPGA for the full transaction.
+    // *** Handshake Step 1: Assert request-valid signal ***
+    // Per spec section 6.1: indicate that a new operation is ready to be processed
+    SPI::set_request_valid();
+
+    // *** SPI Transaction: Send command and operands ***
+    // Select the FPGA for the full transaction (pull CS LOW)
     PORTB &= ~(1 << CS_PIN);
 
     // Send operation code first.
-    SPI::transfer_8_bit(static_cast<uint8_t>(op_code));
+    SPI::send_8_bit(static_cast<uint8_t>(op_code));
 
     // Send the two 64-bit operands.
     send_64(A);
     send_64(B);
 
+    // Release the FPGA (pull CS HIGH)
+    PORTB |= (1 << CS_PIN);
+
+    // *** Handshake Step 2: Wait for result-ready signal ***
+    // Per spec section 6.2 & 6.3: wait until FPGA indicates result is ready
+    // This implements event-driven operation (no continuous polling in user code)
+    SPI::wait_for_result_ready();
+
+    // *** SPI Transaction: Read result back ***
+    // Re-select the FPGA to read the result
+    PORTB &= ~(1 << CS_PIN);
+
     // Read back the computed 64-bit result.
     result = receive_64();
 
-    // Release the FPGA.
+    // Release the FPGA
     PORTB |= (1 << CS_PIN);
+
+    // *** Handshake Step 3: Clear request-valid signal ***
+    // Deassert i_hs_to_fpga to indicate transaction complete
+    SPI::clear_request_valid();
 
     return result;
 }
