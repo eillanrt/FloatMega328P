@@ -2,10 +2,13 @@
 #include <avr/io.h>
 #include <stdlib.h>
 
+
 void UART::init() {
-    // 9600 baud @ 16 MHz
-    UBRR0H = 0;
-    UBRR0L = 103;
+    // 115200 baud @ 16 MHz with U2X0 (Double Speed)
+    // Formula: UBRR = (16000000 / (8 * 115200)) - 1 = 16.36 -> 16 (2.1% error)
+    UCSR0A |= (1 << U2X0);
+    UBRR0H  = 0;
+    UBRR0L  = 16;
 
     // Enable transmitter
     UCSR0B = (1 << TXEN0);
@@ -29,5 +32,5 @@ void UART::print(const char *str){
 void UART::print(uint32_t val) {
     char buf[11];
     ultoa(val, buf, 10);
-    print(buf);
+    UART::print(buf);
 }
