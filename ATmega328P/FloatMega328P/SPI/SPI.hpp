@@ -5,9 +5,8 @@
 
 class SPI {
     public:
-        void init_as_master();
-        void init_as_slave();
-        void transfer_8_bit(uint8_t data);
+        static void init();
+        static uint8_t transfer_8_bit(uint8_t data);
 };
 
 #endif

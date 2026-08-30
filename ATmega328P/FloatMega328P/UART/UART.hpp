@@ -5,12 +5,12 @@
 
 class UART {
     private:
-        void send_char(char c);
+        static void send_char(char c);
         
     public:
-        void init();
-        void print(const char *str);
-        void print(uint32_t val);
+        static void init();
+        static void print(const char *str);
+        static void print(uint32_t val);
 };
 
 #endif

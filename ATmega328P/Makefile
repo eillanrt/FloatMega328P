@@ -8,7 +8,7 @@ BAUD = 115200
 PORT = COM3
 
 # Serial Monitor Baud Rate (set to whatever UART baud you configured in your code, e.g., 9600 or 115200)
-MONITOR_BAUD = 9600
+MONITOR_BAUD = 115200
 
 CXX = avr-g++
 OBJCOPY = avr-objcopy

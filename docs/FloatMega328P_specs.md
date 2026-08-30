@@ -1,209 +1,332 @@
-# FloatMega328P — Hardware Specification Manual
+# FloatMega328P — Simple Spec Draft
 
-**Device Under Test (DUT):** FloatMega328P<br>
-**Function:** FPGA-based IEEE-754 double-precision (FP64) floating-point coprocessor for an ATmega328P host<br>
-**Target FPGA:** Intel Cyclone 10 LP 10CL120<br>
-**Host MCU:** ATmega328P (UNO R3–compatible board)<br>
-**Interface:** SPI (Mode 0–3, configurable), 5V↔3.3V level-shifted<br>
-**Revision:** v0.1 (Draft — derived from thesis manuscript, May 2026)<br>
+This document is a simple, student-friendly description of the project. It is not the final hardware specification. It is meant to explain the current idea clearly and make the design easier to understand.
 
-> **Note on status:** Fields marked **[TBD]** are not yet fixed by the manuscript's methodology chapter and require a design decision before RTL freeze (e.g., exact opcode bit-widths, exact handshake polarity). Everything else reflects values explicitly stated in the thesis scope.
+> Important: the MCU-side code and SPI protocol are already defined in the repo, but the FPGA-side top module is still a draft. This spec describes the intended design in a practical, easy-to-follow way.
 
 ---
 
-## 1. Overview
+## 1. Purpose
 
-FloatMega328P is a shared-datapath FP64 coprocessor that offloads IEEE-754 double-precision **add, subtract, multiply, and divide** from an ATmega328P host over SPI. It is not a full IEEE-754 implementation — it targets a **reduced-compliance subset** appropriate for bachelor-thesis scope:
+The ATmega328P can do floating-point math, but doing 64-bit IEEE-754 operations in software is slow and messy. FloatMega328P is meant to act like a small floating-point coprocessor.
 
-- Single rounding mode: round-to-nearest, ties-to-even
-- Subnormal inputs/outputs flushed to zero (FTZ)
-- Inputs assumed pre-normalized
-- Inf/NaN only generated on documented overflow/underflow, not full exception coverage
-- Shared (time-multiplexed) datapaths rather than fully parallel, independent units
+The idea is:
 
-The FPGA is the **SPI slave**; the ATmega328P is the **SPI master**.
+- the ATmega328P sends a command and two 64-bit numbers over SPI
+- the FPGA performs the requested operation
+- the FPGA sends back the 64-bit result
+
+This is a simple hardware accelerator for double-precision floating-point arithmetic.
 
 ---
 
-## 2. Top-Level Block Diagram (textual)
+## 2. Current project status
+
+The repo currently shows:
+
+- MCU SPI master code in ATmega328P/FloatMega328P/SPI/SPI.cpp
+- an MCU wrapper function in ATmega328P/FloatMega328P/FloatMega328P.cpp
+- a basic main test in ATmega328P/main.cpp
+- an FPGA top module skeleton in RTL/FloatMega328P_top.sv
+
+So the protocol is clear, but the FPGA-side slave logic is still unfinished. This document describes the intended behavior, not a fully verified implementation.
+
+---
+
+## 3. Basic idea of the operation
+
+The ATmega328P acts as SPI master.
+The FPGA acts as SPI slave.
+
+For one transaction:
+
+1. MCU selects the FPGA by pulling CS low
+2. MCU sends 1 byte opcode
+3. MCU sends operand A as 8 bytes
+4. MCU sends operand B as 8 bytes
+5. FPGA computes the result
+6. FPGA sends back 8 bytes of result
+7. MCU releases CS
+
+In plain English:
 
 ```
- ATmega328P (SPI Master)                     FloatMega328P (SPI Slave / FPGA)
- ┌─────────────────────────┐                 ┌───────────────────────────────────┐
- │ Main App & Control Logic│                 │        SPI Slave Interface & FSM   │
- │        │                │  17B: opcode+A+B│  ┌───────────────┐                 │
- │ Custom AVR C++ Library  │ ───────────────► │  │ Opcode Decoder│                 │
- │        │                │                 │  └───────────────┘                 │
- │ Byte-serialize 64-bit   │  8B: 64-bit result│ Interrupt-Driven Handshaking      │
- │        │                │ ◄─────────────── │                                   │
- │ SPI Master (MOSI/MISO/  │                 │        I/O FIFO Buffers            │
- │ SCK/SS)                 │  Handshake(→FPGA)│ Reassembly of 8 bytes → 64-bit reg │
- │                         │ ───────────────► │                                   │
- │                         │  Handshake(→MCU) │      IEEE-754 FPU DataPath         │
- │                         │ ◄─────────────── │        (6–8 stage pipeline)        │
- │                         │                 │  ┌───────────────┐┌──────────────┐ │
- │                         │                 │  │Add/Sub DP     ││Mul/Div DP    │ │
- │                         │                 │  │(Shared LEs)   ││(Shared DSPs) │ │
- │                         │                 │  └───────────────┘└──────────────┘ │
- └─────────────────────────┘                 └───────────────────────────────────┘
+MCU -> FPGA: opcode + A + B
+FPGA -> MCU: result
+```
+
+The entire request is 17 bytes total:
+
+- 1 opcode byte
+- 8 bytes for operand A
+- 8 bytes for operand B
+
+The result is 8 bytes total.
+
+---
+
+## 4. Arithmetic scope and implementation limits
+
+The hardware accelerator will be limited to double-precision floating-point addition, subtraction, multiplication, and division with reduced IEEE 754 support in order to keep the design feasible at bachelor scope.
+
+### 4.1 Supported operations
+- Addition
+- Subtraction
+- Multiplication
+- Division
+
+### 4.2 Reduced IEEE 754 behavior
+- Only round-to-nearest, ties-to-even rounding mode will be supported.
+- Subnormal values will be flushed to zero instead of implementing gradual underflow.
+- Inputs are assumed to be normalized where possible to keep normalization logic simple.
+- Special results such as Infinity and NaN will be generated only in clearly documented overflow or underflow situations rather than full IEEE 754-compliant behavior.
+- A simple input sanitizer block will be used: if exponent == 0, treat it as zero; if exponent == all 1s, flag it as unsupported and handle it in an easy-to-verify way.
+
+This reduced scope keeps the datapath simpler and makes debugging easier for a student project.
+
+---
+
+## 5. Hardware architecture strategy
+
+To optimize resource usage and maximize efficiency on the Intel Cyclone 10 LP 10CL120, the hardware architecture will use a shared multiplicative datapath. Instead of implementing a fully isolated iterative divider, division operations will be integrated directly into the multiplication datapath and reuse the FPGA DSP blocks for both multiplication and division-related calculations.
+
+The floating-point coprocessor will be organized as a single shared multi-cycle unit with a datapath of moderate pipeline depth, approximately 6 to 8 stages. This lowers logic usage and reduces timing risk while still providing a practical accelerator architecture.
+
+A command/result queue, implemented using block RAM or registers, will be used so the ATmega328P can stream multiple operations and receive asynchronous results without waiting after each transmission. This buffering helps hide communication overhead and improves host utilization.
+
+---
+
+## 6. Memory and implementation constraints
+
+All buffering and control storage in this study will rely on on-chip FPGA resources such as registers and block memory. No external memory is required to demonstrate correctness, numerical behavior under the chosen rounding and flush-to-zero policy, and overall speedup.
+
+If time and resources allow, an SDRAM interface may be added as an optional extension to support larger test workloads or deeper buffering, but this is not essential to the main research objective. The main goal is to accelerate double-precision floating-point workloads from the microcontroller using the FPGA.
+
+This study will not explicitly aim for:
+- full IEEE 754 feature coverage
+- multiple rounding modes
+- high-throughput division
+- concurrent execution of multiple independent floating-point operations
+
+These are intentionally excluded so the project remains aligned with bachelor-level design constraints.
+
+---
+
+## 7. Circuitry and voltage interfacing
+
+The core communication interface is SPI. The ATmega328P acts as SPI master and the FPGA acts as SPI slave.
+
+The ATmega328P and FPGA operate at different logic levels. The ATmega328P is a 5 V system, while the Cyclone 10 LP FPGA is a 3.3 V system. To safely connect these domains, the design uses the SN74LVC245AN as a voltage-level shifter.
+
+This chip is used to translate signals between the 5 V ATmega328P domain and the 3.3 V FPGA domain. This is essential for reliable digital communication and safe operation of the FPGA I/O pins.
+
+---
+
+## 8. What is sent over SPI?
+
+### 4.1 Operand format
+
+The operands are treated as IEEE-754 binary64 values.
+That means each operand is a 64-bit floating-point number, stored in 8 bytes.
+
+The code uses byte-by-byte transfer, and the repo is written so the bytes are sent in MSB-first order.
+
+This is the usual way to send a 64-bit value over SPI:
+
+- send the most significant byte first
+- send the least significant byte last
+
+### 4.2 Opcode format
+
+The operation code is 1 byte.
+The repo currently uses only the lower 2 bits, as shown in the enum:
+
+- 00 = ADD
+- 01 = SUB
+- 10 = MUL
+- 11 = DIV
+
+So in simple terms:
+
+```
+opcode bits [1:0]
+00 = add
+01 = subtract
+10 = multiply
+11 = divide
+```
+
+The upper bits are currently not used.
+
+---
+
+## 5. Transaction example
+
+A simple transaction is:
+
+```
+1.0 + 2.0 = 3.0
+```
+
+The raw 64-bit double representations are:
+
+- 1.0 = 0x3FF0000000000000
+- 2.0 = 0x4000000000000000
+- 3.0 = 0x4008000000000000
+
+The MCU transaction in the repo does this:
+
+- sends opcode = ADD
+- sends A = 1.0
+- sends B = 2.0
+- reads back the result
+
+This is the same structure used in ATmega328P/main.cpp.
+
+---
+
+## 6. SPI packet layout
+
+### Command packet (MCU to FPGA)
+
+```
+[opcode][A bytes 0..7][B bytes 0..7]
+```
+
+Total size:
+
+```
+1 + 8 + 8 = 17 bytes
+```
+
+### Result packet (FPGA to MCU)
+
+```
+[result bytes 0..7]
+```
+
+Total size:
+
+```
+8 bytes
 ```
 
 ---
 
-## 3. Top-Level Port List
+## 7. Simple protocol summary
 
-| Port Name | Dir (FPGA side) | Width | Description |
-|---|---|---|---|
-| `i_clk_fpga` | in | 1 | FPGA core clock, target 50–100 MHz |
-| `i_rst_n` | in | 1 | Active-low async/sync reset **[TBD polarity]** |
-| `i_spi_sck` | in | 1 | SPI clock, driven by ATmega328P master |
-| `i_spi_mosi` | in | 1 | Master Out / Slave In — opcode + operand bytes |
-| `o_spi_miso` | out | 1 | Master In / Slave Out — 8-byte result |
-| `i_spi_cs_n` | in | 1 | Chip/Slave Select, active-low, frames one transaction |
-| `i_hs_to_fpga` | in | 1 | Handshake line: MCU signals FPGA that a new request is staged (interrupt to FPGA) |
-| `o_hs_to_mcu` | out | 1 | Handshake line: FPGA signals MCU that result is ready (interrupt to MCU) / BUSY-READY status |
-| `o_status_flag` | out | 1–2 **[TBD]** | Optional: Inf/NaN/overflow/underflow indicator accompanying result |
-
-**Naming convention:** all top-level ports use `i_<name>` for inputs and `o_<name>` for outputs, relative to the FPGA (FloatMega328P) top module. Internal signals (Section 3.1 below) are not top-level ports and do not carry the prefix.
-
-**Level shifting:** All signals above cross a 5V (ATmega328P) ↔ 3.3V (Cyclone 10 LP I/O bank) boundary on the custom PCB (Step 6A/6B). The FPGA-side port list above is post level-shift, 3.3V LVCMOS.
-
-### 3.1 Internal-Only Signals
-
-Not off-chip, but part of the datapath interface, for simulation/verification:
-
-| Signal | Width | Description |
-|---|---|---|
-| `opcode` | 8b (nominally 2b used) **[TBD]** | Decoded operation select: `00`=ADD, `01`=SUB, `10`=MUL, `11`=DIV **[proposed encoding]** |
-| `operand_a` | 64b | Reassembled IEEE-754 double, Operand A |
-| `operand_b` | 64b | Reassembled IEEE-754 double, Operand B |
-| `result` | 64b | IEEE-754 double result, valid on `result_valid` |
-| `result_valid` | 1b | Pulses/holds high one cycle when result is ready to push to TX FIFO |
-| `rx_fifo_full` / `rx_fifo_empty` | 1b each | RX FIFO (input byte stream) status |
-| `tx_fifo_full` / `tx_fifo_empty` | 1b each | TX FIFO (output byte stream) status |
-
----
-
-## 4. SPI Transaction Format
-
-### 4.1 Command (Host → FPGA): 17-byte payload
-
-| Byte offset | Field | Size |
-|---|---|---|
-| 0 | Opcode | 1 byte |
-| 1–8 | Operand A (64-bit double, byte-serialized) | 8 bytes |
-| 9–16 | Operand B (64-bit double, byte-serialized) | 8 bytes |
-
-- Byte order: **[TBD]** — must be fixed (recommend MSB-first to match network/IEEE bit-order conventions and simplify the shift-register reassembly logic).
-- Framed by `spi_cs_n` asserted low for the full 17-byte burst.
-
-### 4.2 Result (FPGA → Host): 8-byte payload
-
-| Byte offset | Field | Size |
-|---|---|---|
-| 0–7 | Result (64-bit double, byte-serialized) | 8 bytes |
-
-- Clocked back to the host on MISO once `o_hs_to_mcu` indicates readiness.
-- Full round-trip transaction = 17B (TX) + 8B (RX) = **25 bytes total** per operation (communication-latency metric in benchmarking, Step 8).
-
-### 4.3 Opcode Table **[proposed — confirm bit-width in RTL]**
-
-| Opcode | Operation |
+| Item | Value |
 |---|---|
-| `00` | ADD |
-| `01` | SUB |
-| `10` | MUL |
-| `11` | DIV |
+| Interface | SPI |
+| Master | ATmega328P |
+| Slave | FPGA |
+| Chip select | Active-low CS |
+| Data order | MSB-first |
+| Opcode width | 8 bits |
+| Operand width | 64 bits each |
+| Result width | 64 bits |
+| Operations | ADD, SUB, MUL, DIV |
 
 ---
 
-## 5. FSM Specification (SPI Slave / Control)
+## 8. What is already implemented
 
-States, per manuscript Step 4:
+From the current repo, these parts are already defined:
 
-| State | Behavior |
-|---|---|
-| `IDLE` | Waiting for `i_spi_cs_n` assertion / `i_hs_to_fpga`. No FIFO activity. |
-| `RX_OPCODE` | Shift in byte 0 from `i_spi_mosi`; decode into `opcode`; advance on byte-complete. |
-| `RX_OPERANDS` | Shift in bytes 1–16 (Operand A then B) into RX FIFO; reassemble into two 64-bit registers. |
-| `COMPUTE / MUX` | Route `operand_a`, `operand_b`, `opcode` into the shared datapath (Add/Sub or Mul/Div per opcode); datapath executes over its pipeline latency. |
-| `TX_RESULT` | Push 64-bit `result` into TX FIFO as 8 bytes; shift out on `o_spi_miso`; assert `o_hs_to_mcu`; return to `IDLE`. |
+- SPI initialization and bit transfer on the MCU side
+- operation selection enum for add/sub/mul/div
+- transaction function that performs CS-low, send op + operands, receive result, and CS-high
+- UART support for printing debug output
 
-**Handshaking:** Application-level (SPI itself has no native ACK). FPGA holds/asserts a BUSY-style status until setup/compute is complete; MCU only clocks the next transaction after observing READY (per Renesas-style BUSY/READY pattern referenced in the design rationale).
+The implementation is straightforward and easy to follow.
 
 ---
 
-## 6. Datapath Specification
+## 9. What is still a draft
 
-### 6.1 Shared Additive Datapath (Add/Sub)
-- Single unified pipeline for both ADD and SUB, opcode-multiplexed.
-- Implements: exponent comparison → significand alignment → add/sub → normalization → rounding/packing.
-- Uses two-path (far-path / near-path) architecture:
-  - **Far path:** large exponent difference — compound adder, rounding logic selects sum vs. sum+1 based on carry, followed by 1-bit normalization shift.
-  - **Near path:** exponent difference of 0 or 1 — direct subtraction with cancellation handling.
-- Resource target: Logic Elements (LEs), no dedicated DSP use.
+The following are not yet complete in the current RTL:
 
-### 6.2 Shared Multiplicative Datapath (Mul/Div)
-- Single time-multiplexed unit; division is **integrated into the multiplication datapath** rather than implemented as an isolated iterative divider (resource-sharing decision).
-- Multiplication: 53×53-bit significand multiply (including hidden bit), mapped onto Cyclone 10 LP DSP blocks; exponent addition with bias adjustment; normalization; rounding.
-- Division: iterative, lower-throughput approach, reusing the same DSP resources as multiply.
-- Resource target: DSP blocks (shared across MUL and DIV).
+- full SPI slave FSM on the FPGA
+- operand capture logic
+- result send-back logic
+- floating-point datapath connection to the SPI interface
+- completion/ready handshake behavior
 
-### 6.3 Pipeline
-- Depth: **6–8 stages** (moderate depth, chosen to balance logic usage vs. timing closure).
-- Clock target: **50–100 MHz**.
-- One operation in flight at a time per the single shared time-multiplexed FPU model (opcode-gated) — not fully pipelined back-to-back independent ops in this scope.
-
-### 6.4 Generation Tooling
-- Arithmetic cores generated via **FloPoCo** (open-source parameterizable arithmetic core generator), output as Verilog/VHDL, then wrapped with the muxing/control logic described above.
+The current top module in RTL/FloatMega328P_top.sv is only a skeleton, so this is a design draft rather than a finished hardware module.
 
 ---
 
-## 7. Numeric Format & Compliance
+## 9. Port list (input first)
 
-| Item | Behavior |
-|---|---|
-| Format | IEEE-754 binary64 (double precision): 1 sign, 11 exponent, 52 fraction bits |
-| Rounding mode | Round-to-nearest, ties-to-even (banker's rounding) — the **only** supported mode |
-| Subnormals | **Flush-to-zero (FTZ)** on input and output — not gradually underflowed |
-| Input assumption | Operands assumed pre-normalized; sanitizer treats `exponent == 0` as zero, flags `exponent == all-1s` as unsupported |
-| Special values | Infinity / NaN generated **only** in documented overflow/underflow cases — not full IEEE-754 exception coverage |
-| Exceptions/flags | Limited to signaling Inf/NaN on documented overflow/underflow; no full flag bank (inexact, invalid, etc. not individually tracked) |
+The FPGA top module is still a draft, so the port list below is a simple working version for understanding the design.
 
----
+### 9.1 Inputs
 
-## 8. Timing / Performance Targets
+| Port name | Direction | Width | Simple meaning |
+|---|---|---:|---|
+| `i_clk_fpga` | input | 1 | FPGA clock. This is the signal that drives the whole digital logic. |
+| `i_rst_n` | input | 1 | Reset signal, active-low. When low, the FPGA resets. When high, it runs normally. |
+| `i_spi_sck` | input | 1 | SPI clock from the ATmega328P. This tells the FPGA when to sample or shift data. |
+| `i_spi_mosi` | input | 1 | SPI data coming from the MCU to the FPGA. This carries the opcode and operands. |
+| `i_spi_cs_n` | input | 1 | Chip select, active-low. Low means a transaction is active. High means idle. |
+| `i_hs_to_fpga` | input | 1 | Handshake signal from MCU to FPGA. It means: "new command is ready." |
 
-| Metric | Target / Note |
-|---|---|
-| FPGA clock | 50–100 MHz |
-| Datapath latency | 5–15 cycles per op at FPGA clock (vs. 50–200 AVR instruction cycles in software) |
-| Communication overhead | 25-byte SPI round trip (17B command + 8B result) per operation |
-| Expected speedup | ~10–100× per single operation vs. ATmega328P software emulation |
-| Benchmark workload | Discrete-time Kalman filter (matrix ops serialized into sequential API calls, since the shared datapath accepts one op at a time) |
+### 9.2 Outputs
 
----
+| Port name | Direction | Width | Simple meaning |
+|---|---|---:|---|
+| `o_spi_miso` | output | 1 | SPI data going from FPGA to MCU. This carries the result back to the microcontroller. |
+| `o_hs_to_mcu` | output | 1 | Handshake signal from FPGA to MCU. It means: "result is ready." |
+| `o_status_flag` | output | 1 | Optional status signal. It could indicate overflow, invalid result, or other special cases. |
 
-## 9. FIFO / Buffering
+### 9.3 Simple explanation of the port list
 
-- **RX FIFO:** absorbs incoming SPI byte stream (opcode + operands) before reassembly into 64-bit registers; block RAM/register-based.
-- **TX FIFO:** holds outgoing 64-bit result as 8 bytes pending MISO shift-out.
-- **Command/result queue:** optional deeper queue so the host can stream multiple ops without waiting after each transmission (hides communication overhead) — implemented via block RAM/registers, on-chip only (no external memory in this scope).
-
----
-
-## 10. Verification Hooks
-
-- **Automated Test Framework:** ATmega328P streams randomized 64-bit test vectors over SPI; hardware output is compared bit-exact against a C++ double-precision reference model.
-- **Co-simulation:** ModelSim testbench replays the exact byte sequence the C++ API would send, to confirm FSM transitions (`RX_OPCODE → RX_OPERANDS → COMPUTE → TX_RESULT`) match expected timing before physical bring-up.
-- **Metrics logged:** end-to-end latency (mean/SD/min/max), RMSE/MAE vs. software reference (Kalman filter benchmark), bit-accurate pass/fail, FPGA resource utilization (LEs, registers, BRAM, DSP blocks), Fmax from Quartus Timing Analyzer.
+- Inputs are the signals coming into the FPGA.
+- Outputs are the signals leaving the FPGA.
+- The most important signals are the SPI lines: `SCK`, `MOSI`, `MISO`, and `CS`.
+- The handshake lines are there to tell the two devices when a transaction starts and when the result is ready.
+- The status flag is optional and may become unnecessary if the result itself already shows conditions like NaN or Infinity.
 
 ---
 
-## 11. Open Items Before RTL Freeze
+## 10. Design assumptions for now
 
-1. Exact opcode field width/encoding (proposed 2-bit value above).
-2. Byte order (endianness) for 64-bit operand/result serialization.
-3. Handshake line polarity and exact protocol (single BUSY/READY vs. separate interrupt lines to FPGA and to MCU).
-4. Whether `status_flag` (Inf/NaN/overflow/underflow) is exposed as a separate SPI byte or packed into the 64-bit result's own bit pattern only.
-5. Reset strategy (sync vs. async, polarity).
+These are the assumptions the project is using while the design is still being developed:
+
+- the MCU sends 64-bit double values in IEEE-754 format
+- the FPGA uses the same byte order and bit order as the MCU
+- the opcode is decoded from the lower 2 bits of the first byte
+- the result is returned as a 64-bit double value
+- the design is intended to be simple, testable, and easy for students to debug
+
+---
+
+## 11. Project objectives
+
+The project is organized around the following objectives:
+
+1. Design a custom AVR-based library to store and transfer 64-bit operands using union-based byte manipulation, supported by an automated test framework that validates FPGA results against the C++ standard library baseline using comprehensive test vectors.
+2. Develop Verilog HDL modules utilizing the FloPoCo framework for 64-bit floating-point add, subtract, multiply, and divide operations, implementing exception handling, a single rounding mode, and a 6–8 stage pipeline targeting a 50–100 MHz clock on the Intel Cyclone 10 LP 10CL120 FPGA.
+3. Develop SPI communication protocol and handshaking mechanism with command/opcode protocol, interrupt-driven handshaking, input/output FIFO buffers, and finite state machine for robust ATmega328P-FPGA communication.
+4. Measure logic element and DSP block consumption on the FPGA by implementing the shared additive and multiplicative datapath architectures, while analyzing timing closure and verifying timing constraints.
+5. Evaluate the system's computational performance by executing a discrete-time Kalman Filter benchmark, comparing execution latency, IEEE 754 compliance, and error tracking against baseline ATmega328P-only implementations and commercial MCUs with native FPUs. (TBD)
+
+These objectives define the scope and direction of the project, with objective 5 left as a future benchmark milestone to be completed later.
+
+---
+
+## 12. Simple final note
+
+This project is best understood as a small FPGA accelerator for double-precision math.
+
+The important idea is simple:
+
+- send two 64-bit floating-point values
+- send an opcode
+- receive one 64-bit result
+
+That is the core of the design.
+
+The project is still in a draft stage, and the hardware interface must be completed before it can be called fully working. But the basic communication model itself is sound and easy to understand.
+
+The project is still in a draft stage, and the hardware interface must be completed before it can be called fully working. But the basic communication model itself is sound and easy to understand.
