@@ -26,7 +26,7 @@ The scoreboard runs on the same ATmega328P that controls the FPGA:
 
 ### Reference Model: Reduced IEEE 754
 
-The reference implementation (`FloatMega328P/reference_fpu.hpp`) implements a **reduced IEEE 754 model** that matches the FPGA design constraints:
+The verification reference model implements a **reduced IEEE 754 model** that matches the FPGA design constraints:
 
 - **Flush-To-Zero (FTZ)**: Subnormal inputs and outputs are treated as zero
 - **Round-to-nearest**: Only ties-to-even rounding is supported

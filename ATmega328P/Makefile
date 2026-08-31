@@ -16,7 +16,7 @@ SIZE = avr-size
 AVRDUDE = avrdude
 
 # Include directories
-INCLUDES = -I. -IFloatMega328P -IFloatMega328P/SPI -IFloatMega328P/UART
+INCLUDES = -I. -Ilib -Ilib/SPI -Ilib/UART
 
 CXXFLAGS = -mmcu=$(MCU) -DF_CPU=$(F_CPU) -Os -Wall -Wextra $(INCLUDES)
 
@@ -24,9 +24,9 @@ TARGET = main
 
 # List all source files
 SRCS = main.cpp \
-       FloatMega328P/FloatMega328P.cpp \
-       FloatMega328P/SPI/SPI.cpp \
-       FloatMega328P/UART/UART.cpp
+       lib/FloatMega328P_Host.cpp \
+       lib/SPI/SPI.cpp \
+       lib/UART/UART.cpp
 
 # Generate object file list
 OBJS = $(SRCS:.cpp=.o)
