@@ -14,7 +14,7 @@ int main(void) {
     const uint64_t opB = 0x4000000000000000ULL; // 2.0
 
     while (1) {
-        uint64_t result = fpu.execute(opA, opB, FPU_OP_CODE::ADD);
+        uint64_t result = fpu.add(opA, opB);
         fpu.print_fp64_breakdown(result);
         _delay_ms(500);
     }
