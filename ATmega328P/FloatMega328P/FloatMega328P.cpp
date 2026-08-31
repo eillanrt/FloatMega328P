@@ -33,7 +33,7 @@ uint64_t FloatMega328P::receive_64() {
     return result;
 }
 
-uint64_t FloatMega328P::execute(uint64_t A, uint64_t B, FPU_OP_CODE op_code) {
+uint64_t FloatMega328P::execute(uint64_t A, uint64_t B, FloatMega328P::FPU_OP_CODE op_code) {
     uint64_t result = 0;
 
     // *** Handshake Step 1: Assert request-valid signal ***
@@ -94,4 +94,20 @@ void FloatMega328P::print_fp64_breakdown(uint64_t raw_bits) {
     uint32_t mant_low  = (uint32_t)(mantissa & 0xFFFFFFFF);
     snprintf(buf, sizeof(buf), "Mantissa: 0x%05lX%08lX\r\n", mant_high, mant_low);
     UART::print(buf);
+}
+
+uint64_t FloatMega328P::add(uint64_t A, uint64_t B) {
+    return execute(A, B, FloatMega328P::FPU_OP_CODE::ADD);
+}
+
+uint64_t FloatMega328P::sub(uint64_t A, uint64_t B) {
+    return execute(A, B, FloatMega328P::FPU_OP_CODE::SUB);
+}
+
+uint64_t FloatMega328P::mul(uint64_t A, uint64_t B) {
+    return execute(A, B, FloatMega328P::FPU_OP_CODE::MUL);
+}
+
+uint64_t FloatMega328P::div(uint64_t A, uint64_t B) {
+    return execute(A, B, FloatMega328P::FPU_OP_CODE::DIV);
 }
