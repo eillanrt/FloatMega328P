@@ -1,14 +1,14 @@
 # FloatMega328P Hardware Accelerator Specification
 
-This document defines the design intent and technical requirements for the FloatMega328P floating-point accelerator. It specifies the required interfaces, arithmetic behavior, communication protocol, and implementation constraints for the complete system. The content is written as a formal specification, but it is kept readable and practical for engineering review and student understanding.
+This document defines the design intent and technical requirements for the FloatMega328P floating-point accelerator DUT. It specifies the required interfaces, arithmetic behavior, communication protocol, and implementation constraints for the complete system. The content is written as a formal specification, but it is kept readable and practical for engineering review and student understanding.
 
-In plain language, the system is a hardware calculator connected to an ATmega328P. The microcontroller sends a task to the FPGA, the FPGA performs the floating-point operation, and the FPGA returns the answer. The design is intentionally constrained to a practical bachelor-level implementation while still preserving the core concepts of floating-point acceleration.
+In plain language, the FPGA hosts the FloatMega328P hardware accelerator, while the ATmega328P runs the host-side `FloatMega328P_Host` library to issue tasks, send operands, and read results. The microcontroller sends a task to the FPGA, the FPGA performs the floating-point operation, and the FPGA returns the answer. The design is intentionally constrained to a practical bachelor-level implementation while still preserving the core concepts of floating-point acceleration.
 
 ---
 
 ## 1. System Overview
 
-FloatMega328P is a hardware coprocessor designed to accelerate binary64 floating-point arithmetic for an ATmega328P-based embedded system. The ATmega328P shall act as the host controller and SPI master. The FPGA shall act as the arithmetic accelerator and SPI slave.
+FloatMega328P is the FPGA hardware accelerator designed to accelerate binary64 floating-point arithmetic for an ATmega328P-based embedded system. The ATmega328P shall act as the host controller and SPI master through the `FloatMega328P_Host` library. The FPGA shall act as the arithmetic accelerator and SPI slave.
 
 The system shall perform the following sequence:
 
@@ -25,8 +25,8 @@ The accelerator shall support double-precision floating-point arithmetic for add
 
 The project shall satisfy the following objectives:
 
-1. Develop a custom AVR-side library for 64-bit operand storage and transfer using union-based byte manipulation.
-2. Implement 64-bit floating-point add, subtract, multiply, and divide operations in Verilog using FloPoCo-generated datapaths.
+1. Develop a custom AVR-side host library, `FloatMega328P_Host`, for 64-bit operand storage and transfer using union-based byte manipulation.
+2. Implement 64-bit floating-point add, subtract, multiply, and divide operations in Verilog using FloPoCo-generated datapaths on the FloatMega328P FPGA DUT.
 3. Implement SPI-based command transfer, handshaking, FIFO buffering, and a finite-state interface between the ATmega328P and FPGA.
 4. Analyze logic element and DSP utilization, timing closure, and resource trade-offs on the Intel Cyclone 10 LP 10CL120.
 5. Benchmark the implementation using a discrete-time Kalman Filter workload and compare against baseline ATmega328P-only execution. (TBD)

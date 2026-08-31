@@ -16,8 +16,8 @@ class SPI {
         static uint8_t is_result_ready();     // Check o_hs_to_mcu (FPGA result is ready)
         static void wait_for_result_ready();  // Poll until result is ready
         
-        // Allow FloatMega328P to access private handshake methods
-        friend class FloatMega328P;
+        // Allow the host-side library to access private handshake methods
+        friend class FloatMega328P_Host;
 };
 
 #endif

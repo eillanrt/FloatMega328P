@@ -1,9 +1,9 @@
 #include <avr/io.h>
 #include <util/delay.h>
-#include "FloatMega328P/FloatMega328P.hpp"
+#include "lib/FloatMega328P_Host.hpp"
 
 int main(void) {
-    FloatMega328P fpu;
+    FloatMega328P_Host fpu;
     fpu.init();
 
     _delay_ms(250);
