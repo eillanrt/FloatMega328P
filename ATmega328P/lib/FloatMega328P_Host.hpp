@@ -1,12 +1,12 @@
-#ifndef FLOATMEGA328P_HPP
-#define FLOATMEGA328P_HPP
+#ifndef FLOATMEGA328P_HOST_HPP
+#define FLOATMEGA328P_HOST_HPP
 
 #include <stdint.h>
 #include "SPI/SPI.hpp"
 #include "UART/UART.hpp"
 
 
-class FloatMega328P {
+class FloatMega328P_Host {
     private:
         enum class FPU_OP_CODE : uint8_t {
             ADD = 0x00,

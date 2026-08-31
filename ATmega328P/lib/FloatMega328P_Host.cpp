@@ -1,18 +1,18 @@
-// The entry point of the FloatMega328P library
+// The entry point of the FloatMega328P host-side library
 #include <stdio.h>
 #include <avr/io.h>
 #include <util/delay.h>
 
-#include "FloatMega328P.hpp"
+#include "FloatMega328P_Host.hpp"
 
 #define CS_PIN PB2
 
-void FloatMega328P::init() {
+void FloatMega328P_Host::init() {
     SPI::init();
     UART::init();
 }
 
-void FloatMega328P::send_64(uint64_t data) {
+void FloatMega328P_Host::send_64(uint64_t data) {
     uint8_t *byte_ptr = reinterpret_cast<uint8_t *>(&data);
 
     // Send MSB first (Big-Endian) down to LSB
@@ -21,7 +21,7 @@ void FloatMega328P::send_64(uint64_t data) {
     }
 }
 
-uint64_t FloatMega328P::receive_64() {
+uint64_t FloatMega328P_Host::receive_64() {
     uint64_t result = 0;
     uint8_t *byte_ptr = reinterpret_cast<uint8_t *>(&result);
 
@@ -33,7 +33,7 @@ uint64_t FloatMega328P::receive_64() {
     return result;
 }
 
-uint64_t FloatMega328P::execute(uint64_t A, uint64_t B, FloatMega328P::FPU_OP_CODE op_code) {
+uint64_t FloatMega328P_Host::execute(uint64_t A, uint64_t B, FloatMega328P_Host::FPU_OP_CODE op_code) {
     uint64_t result = 0;
 
     // *** Handshake Step 1: Assert request-valid signal ***
@@ -76,7 +76,7 @@ uint64_t FloatMega328P::execute(uint64_t A, uint64_t B, FloatMega328P::FPU_OP_CO
     return result;
 }
 
-void FloatMega328P::print_fp64_breakdown(uint64_t raw_bits) {
+void FloatMega328P_Host::print_fp64_breakdown(uint64_t raw_bits) {
     uint8_t sign = (raw_bits >> 63) & 0x01;
     int16_t exp = (int16_t)((raw_bits >> 52) & 0x7FF) - 1023; // Unbiased exponent
     uint64_t mantissa = raw_bits & 0x000FFFFFFFFFFFFFULL;
@@ -96,18 +96,18 @@ void FloatMega328P::print_fp64_breakdown(uint64_t raw_bits) {
     UART::print(buf);
 }
 
-uint64_t FloatMega328P::add(uint64_t A, uint64_t B) {
-    return execute(A, B, FloatMega328P::FPU_OP_CODE::ADD);
+uint64_t FloatMega328P_Host::add(uint64_t A, uint64_t B) {
+    return execute(A, B, FloatMega328P_Host::FPU_OP_CODE::ADD);
 }
 
-uint64_t FloatMega328P::sub(uint64_t A, uint64_t B) {
-    return execute(A, B, FloatMega328P::FPU_OP_CODE::SUB);
+uint64_t FloatMega328P_Host::sub(uint64_t A, uint64_t B) {
+    return execute(A, B, FloatMega328P_Host::FPU_OP_CODE::SUB);
 }
 
-uint64_t FloatMega328P::mul(uint64_t A, uint64_t B) {
-    return execute(A, B, FloatMega328P::FPU_OP_CODE::MUL);
+uint64_t FloatMega328P_Host::mul(uint64_t A, uint64_t B) {
+    return execute(A, B, FloatMega328P_Host::FPU_OP_CODE::MUL);
 }
 
-uint64_t FloatMega328P::div(uint64_t A, uint64_t B) {
-    return execute(A, B, FloatMega328P::FPU_OP_CODE::DIV);
+uint64_t FloatMega328P_Host::div(uint64_t A, uint64_t B) {
+    return execute(A, B, FloatMega328P_Host::FPU_OP_CODE::DIV);
 }
