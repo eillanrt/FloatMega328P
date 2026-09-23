@@ -5,7 +5,7 @@ F_CPU = 16000000UL
 PROGRAMMER = arduino
 BAUD = 115200
 # Update PORT to match your system (e.g., COM3 on Windows, /dev/ttyUSB0 or /dev/ttyACM0 on Linux)
-PORT = COM3
+PORT = COM8
 
 # Serial Monitor Baud Rate (set to whatever UART baud you configured in your code, e.g., 9600 or 115200)
 MONITOR_BAUD = 115200

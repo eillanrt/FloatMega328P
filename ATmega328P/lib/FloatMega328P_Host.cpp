@@ -2,112 +2,132 @@
 #include <stdio.h>
 #include <avr/io.h>
 #include <util/delay.h>
+#include <avr/pgmspace.h>
 
 #include "FloatMega328P_Host.hpp"
 
-#define CS_PIN PB2
+#define HS_TO_FPGA_PIN PD7
+#define HS_TO_MCU_PIN PB0
+#define FPGA_IS_READY_PIN PD4
 
 void FloatMega328P_Host::init() {
     SPI::init();
     UART::init();
+
+    //    HS_TO_FPGA as output, initialize LOW (no request)
+    DDRD |= (1 << HS_TO_FPGA_PIN);
+    PORTD &= ~(1 << HS_TO_FPGA_PIN);
+    
+    // HS_TO_MCU as input, internal pull-up disabled (relies on external pull-down)
+    DDRB &= ~(1 << HS_TO_MCU_PIN);
+    PORTB &= ~(1 << HS_TO_MCU_PIN); // Clear bit to disable pull-up
+
+    // FPGA_IS_READY as input, internal pull-up disabled (relies on external pull-down)
+    DDRD &= ~(1 << FPGA_IS_READY_PIN);
+    PORTD &= ~(1 << FPGA_IS_READY_PIN); // Clear bit to disable pull-up
 }
 
-void FloatMega328P_Host::send_64(uint64_t data) {
-    uint8_t *byte_ptr = reinterpret_cast<uint8_t *>(&data);
-
-    // Send MSB first (Big-Endian) down to LSB
-    for (int8_t i = 7; i >= 0; i--) {
-        SPI::send_8_bit(byte_ptr[i]);
-    }
-}
-
-uint64_t FloatMega328P_Host::receive_64() {
-    uint64_t result = 0;
-    uint8_t *byte_ptr = reinterpret_cast<uint8_t *>(&result);
-
-    // Receive MSB first (Big-Endian) from FPGA
-    for (int8_t i = 7; i >= 0; i--) {
-        byte_ptr[i] = SPI::receive_8_bit();
-    }
-
-    return result;
-}
-
-uint64_t FloatMega328P_Host::execute(uint64_t A, uint64_t B, FloatMega328P_Host::FPU_OP_CODE op_code) {
+uint64_t FloatMega328P_Host::execute(uint64_t A, uint64_t B, uint8_t op_code) {
     uint64_t result = 0;
 
-    // *** Handshake Step 1: Assert request-valid signal ***
-    // Per spec section 6.1: indicate that a new operation is ready to be processed
-    SPI::set_request_valid();
+    // Wait for the FPGA to finish initialization before starting a command.
+    uint16_t timeout = 60000;
+    while (!(PIND & (1 << FPGA_IS_READY_PIN))) {
+        if (--timeout == 0) {
+            // Handle error: return a distinct error code, set a flag, or reset SPI
+            status |= TIMEOUT_FLAG_MASK;
+            return 0xFFFFFFFFFFFFFFFF; // Example error representation
+        }
+    }
 
-    // *** SPI Transaction: Send command and operands ***
-    // Select the FPGA for the full transaction (pull CS LOW)
-    PORTB &= ~(1 << CS_PIN);
+    // 1st SPI txn, ATmega328P -> FPGA
+    SPI::assert_chip_select();
 
-    // Send operation code first.
-    SPI::send_8_bit(static_cast<uint8_t>(op_code));
+    SPI::send_8_bit(op_code);
+    SPI::send_64_bit(A);
+    SPI::send_64_bit(B);
 
-    // Send the two 64-bit operands.
-    send_64(A);
-    send_64(B);
+    SPI::deassert_chip_select();
+    
+    // Hold the request long enough for the FPGA clock-domain synchronizer.
+    PORTD |= (1 << HS_TO_FPGA_PIN);
+    _delay_us(1);
+    PORTD &= ~(1 << HS_TO_FPGA_PIN);
 
-    // Release the FPGA (pull CS HIGH)
-    PORTB |= (1 << CS_PIN);
+    // Wait for the FPGA to signal that the result is ready.
+    timeout = 60000;
+    while (!(PINB & (1 << HS_TO_MCU_PIN))) {
+        if (--timeout == 0) {
+            // Handle error: return a distinct error code, set a flag, or reset SPI
+            status |= TIMEOUT_FLAG_MASK;
+            return 0xFFFFFFFFFFFFFFFF; // Example error representation
+        }
+    }
 
-    // *** Handshake Step 2: Wait for result-ready signal ***
-    // Per spec section 6.2 & 6.3: wait until FPGA indicates result is ready
-    // This implements event-driven operation (no continuous polling in user code)
-    SPI::wait_for_result_ready();
+    // 2nd SPI txn, FPGA -> ATmega328P
+    SPI::assert_chip_select();
+    
+    result = SPI::receive_64_bit();
+    status = SPI::receive_8_bit();
 
-    // *** SPI Transaction: Read result back ***
-    // Re-select the FPGA to read the result
-    PORTB &= ~(1 << CS_PIN);
+    // Wait for the FPGA to deassert the handshake signal before proceeding.
+    timeout = 60000;
+    while (PINB & (1 << HS_TO_MCU_PIN)){
+        if (--timeout == 0) {
+            // Handle error: return a distinct error code, set a flag, or reset SPI
+            status |= TIMEOUT_FLAG_MASK;
+            return 0xFFFFFFFFFFFFFFFF; // Example error representation
+        }
+    }
 
-    // Read back the computed 64-bit result.
-    result = receive_64();
-
-    // Release the FPGA
-    PORTB |= (1 << CS_PIN);
-
-    // *** Handshake Step 3: Clear request-valid signal ***
-    // Deassert i_hs_to_fpga to indicate transaction complete
-    SPI::clear_request_valid();
-
+    SPI::deassert_chip_select();
+   
     return result;
 }
-
-void FloatMega328P_Host::print_fp64_breakdown(uint64_t raw_bits) {
+void FloatMega328P_Host::print_fp64_breakdown(uint64_t raw_bits) const {
+    // Extract components
     uint8_t sign = (raw_bits >> 63) & 0x01;
     int16_t exp = (int16_t)((raw_bits >> 52) & 0x7FF) - 1023; // Unbiased exponent
-    uint64_t mantissa = raw_bits & 0x000FFFFFFFFFFFFFULL;
+    uint64_t mantissa = raw_bits & 0xFFFFFFFFFFFFFULL;        // 52 bits
 
-    char buf[64];
-    // Print sign
-    UART::print(sign ? "Sign: - | " : "Sign: + | ");
-
-    // Print unbiased exponent
-    snprintf(buf, sizeof(buf), "Exp: 2^%d | ", exp);
-    UART::print(buf);
-
-    // Print mantissa in hex
+    // Split mantissa for 32-bit AVR printf compatibility
     uint32_t mant_high = (uint32_t)(mantissa >> 32);
     uint32_t mant_low  = (uint32_t)(mantissa & 0xFFFFFFFF);
-    snprintf(buf, sizeof(buf), "Mantissa: 0x%05lX%08lX\r\n", mant_high, mant_low);
+
+    char buf[64];
+    
+    // snprintf_P and PSTR keep this long format string in Flash (PROGMEM)
+    // rather than eating up your precious 2KB of SRAM.
+    snprintf_P(buf, sizeof(buf), 
+               PSTR("Sign: %c | Exp: 2^%d | Mantissa: 0x%05lX%08lX\r\n"), 
+               sign ? '-' : '+', 
+               exp, 
+               mant_high, 
+               mant_low);
+
     UART::print(buf);
+}
+
+void FloatMega328P_Host::print_status_byte() const {
+    UART::print("Status: ");
+    for (int8_t bit_index = 7; bit_index >= 0; --bit_index) {
+        UART::print((status & (1 << bit_index)) ? "1" : "0");
+    }
+    UART::print("\r\n");
 }
 
 uint64_t FloatMega328P_Host::add(uint64_t A, uint64_t B) {
-    return execute(A, B, FloatMega328P_Host::FPU_OP_CODE::ADD);
+    return execute(A, B, 0x00);
 }
 
 uint64_t FloatMega328P_Host::sub(uint64_t A, uint64_t B) {
-    return execute(A, B, FloatMega328P_Host::FPU_OP_CODE::SUB);
+    return execute(A, B, 0x01);
 }
 
 uint64_t FloatMega328P_Host::mul(uint64_t A, uint64_t B) {
-    return execute(A, B, FloatMega328P_Host::FPU_OP_CODE::MUL);
+    return execute(A, B, 0x02);
 }
 
 uint64_t FloatMega328P_Host::div(uint64_t A, uint64_t B) {
-    return execute(A, B, FloatMega328P_Host::FPU_OP_CODE::DIV);
+    return execute(A, B, 0x03);
 }
