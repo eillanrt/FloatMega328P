@@ -56,10 +56,10 @@ See [`LICENSE`](LICENSE) for the complete license text.
 
 The upstream repository is maintained by:
 
-**Allan Robert Tan**
+**Allan Robert Tan**<br>
 GitHub: [@eillanrt](https://github.com/eillanrt)
 
-**Joross Juele**
+**Joross Juele**<br>
 GitHub: [@JorossJ](https://github.com/JorossJ)
 
 The maintainers reserve the right to determine which issues, suggestions, pull requests, and other contributions are accepted into the upstream repository.
