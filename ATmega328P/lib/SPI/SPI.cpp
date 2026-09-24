@@ -7,12 +7,12 @@
 #define SCK_PIN           PB5  // SPI clock
 
 void SPI::init() {
-     // 1. Default CS to HIGH (inactive)
-    PORTB |= (1 << CS_PIN);
-
-    // 2. Set MOSI, SCK, and CS as output. MISO remains input.
+    // 1. set the SPI pins as output (MOSI, SCK, CS) and input (MISO)
     DDRB |= (1 << MOSI_PIN) | (1 << SCK_PIN) | (1 << CS_PIN);
     DDRB &= ~(1 << MISO_PIN);
+
+    // 2. Set CS high (inactive) initially
+    PORTB |= (1 << CS_PIN);
 
     // 3. Configure SPCR (SPI Control Register):
     //    SPE  = 1 -> Enable SPI
