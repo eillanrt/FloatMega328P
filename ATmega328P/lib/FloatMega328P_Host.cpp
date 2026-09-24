@@ -31,14 +31,7 @@ uint64_t FloatMega328P_Host::execute(uint64_t A, uint64_t B, uint8_t op_code) {
     uint64_t result = 0;
 
     // Wait for the FPGA to finish initialization before starting a command.
-    uint16_t timeout = 60000;
-    while (!(PIND & (1 << FPGA_IS_READY_PIN))) {
-        if (--timeout == 0) {
-            // Handle error: return a distinct error code, set a flag, or reset SPI
-            status |= TIMEOUT_FLAG_MASK;
-            return 0xFFFFFFFFFFFFFFFF; // Example error representation
-        }
-    }
+    while (!(PIND & (1 << FPGA_IS_READY_PIN))) {}
 
     // 1st SPI txn, ATmega328P -> FPGA
     SPI::assert_chip_select();
@@ -55,30 +48,13 @@ uint64_t FloatMega328P_Host::execute(uint64_t A, uint64_t B, uint8_t op_code) {
     PORTD &= ~(1 << HS_TO_FPGA_PIN);
 
     // Wait for the FPGA to signal that the result is ready.
-    timeout = 60000;
-    while (!(PINB & (1 << HS_TO_MCU_PIN))) {
-        if (--timeout == 0) {
-            // Handle error: return a distinct error code, set a flag, or reset SPI
-            status |= TIMEOUT_FLAG_MASK;
-            return 0xFFFFFFFFFFFFFFFF; // Example error representation
-        }
-    }
+    while (!(PINB & (1 << HS_TO_MCU_PIN))) {}
 
     // 2nd SPI txn, FPGA -> ATmega328P
     SPI::assert_chip_select();
     
     result = SPI::receive_64_bit();
     status = SPI::receive_8_bit();
-
-    // Wait for the FPGA to deassert the handshake signal before proceeding.
-    timeout = 60000;
-    while (PINB & (1 << HS_TO_MCU_PIN)){
-        if (--timeout == 0) {
-            // Handle error: return a distinct error code, set a flag, or reset SPI
-            status |= TIMEOUT_FLAG_MASK;
-            return 0xFFFFFFFFFFFFFFFF; // Example error representation
-        }
-    }
 
     SPI::deassert_chip_select();
    
