@@ -11,11 +11,20 @@ void UART::init() {
     UBRR0L = 16;
     
 
-    // Enable transmitter
-    UCSR0B = (1 << TXEN0);
+    // Enable receiver and transmitter
+    UCSR0B = (1 << RXEN0) | (1 << TXEN0);
 
     // 8 data bits, 1 stop bit, no parity
     UCSR0C = (1 << UCSZ01) | (1 << UCSZ00);
+}
+
+uint8_t UART::receive_byte() {
+    while (!(UCSR0A & (1 << RXC0)));
+    return UDR0;
+}
+
+void UART::send_byte(uint8_t byte) {
+    send_char(static_cast<char>(byte));
 }
 
 void UART::send_char(char c) {

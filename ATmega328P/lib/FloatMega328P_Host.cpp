@@ -4,6 +4,8 @@
 #include <util/delay.h>
 #include <avr/pgmspace.h>
 
+#include "SPI/SPI.hpp"
+#include "UART/UART.hpp"
 #include "FloatMega328P_Host.hpp"
 
 #define HS_TO_FPGA_PIN PD7
@@ -41,7 +43,9 @@ uint64_t FloatMega328P_Host::execute(uint64_t A, uint64_t B, uint8_t op_code) {
     SPI::send_64_bit(B);
 
     SPI::deassert_chip_select();
-    
+    // 1st txn ends here
+
+    // Tell the FPGA to start computing. Assert hs_to_fpga for 1us, then deassert. This is a handshake signal to the FPGA that the request is ready.
     // Hold the request long enough for the FPGA clock-domain synchronizer.
     PORTD |= (1 << HS_TO_FPGA_PIN);
     _delay_us(1);
@@ -57,6 +61,7 @@ uint64_t FloatMega328P_Host::execute(uint64_t A, uint64_t B, uint8_t op_code) {
     status = SPI::receive_8_bit();
 
     SPI::deassert_chip_select();
+    // 2nd txn ends here
    
     return result;
 }

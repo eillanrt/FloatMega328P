@@ -1,34 +1,38 @@
 #include <avr/io.h>
 #include <util/delay.h>
+
+#include "lib/UART/UART.hpp"
 #include "lib/FloatMega328P_Host.hpp"
+
+static uint64_t receive_uint64() {
+    uint64_t value = 0;
+
+    for (uint8_t byte_index = 0; byte_index < 8; ++byte_index) {
+        value = (value << 8) | UART::receive_byte();
+    }
+
+    return value;
+}
+
+static void send_uint64(uint64_t value) {
+    for (int8_t byte_index = 7; byte_index >= 0; --byte_index) {
+        UART::send_byte((value >> (byte_index * 8)) & 0xFF);
+    }
+}
 
 int main(void) {
     FloatMega328P_Host fpu;
     fpu.init();
 
-    _delay_ms(250);
-
-    // Simple transaction: send two 64-bit floating-point operands,
-    // wait for the FPGA result, and print its IEEE-754 breakdown.
-    const uint64_t opA = 0x3FF0000000000000ULL; // 1.0
-    const uint64_t opB = 0x0000000000000000ULL; // 2.0
-    uint8_t status = 0;
-
     while (1) {
-        uint64_t result = fpu.div(opA, opB); // 2 SPI txn
-        
-        if (fpu.is_division_by_zero()){
-            UART::print("Division by zero error.\r\n");
-        }
+        const uint8_t op_code = UART::receive_byte();
+        const uint64_t operand_a = receive_uint64();
+        const uint64_t operand_b = receive_uint64();
+        const uint64_t result = fpu.execute(operand_a, operand_b, op_code);
 
-        fpu.div(0x3FF0000000000000ULL, 0x0400000000000000ULL); // 1.0 / 2.0
-       
-        fpu.is_division_by_zero();
+        send_uint64(result);
+        UART::send_byte(fpu.get_status());
 
-        status = fpu.get_status();
-        
-        _delay_ms(500);
     }
-
     return 0;
 }
