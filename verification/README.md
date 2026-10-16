@@ -102,6 +102,25 @@ Add new test cases to the `test_cases[]` array in [ATmega328P/main.cpp](../ATmeg
 - **No NaN propagation**: Edge cases are handled with documented fallbacks
 - **Sequential testing**: Tests run one at a time with UART output delays
 
-### Future Enhancement: Automated Test Vector Generation
+## Randomized UART Scoreboard
 
-Once the basic scoreboard validates core functionality, consider generating random test vectors programmatically to increase coverage.
+For host-driven randomized verification, flash the binary UART bridge:
+
+```bash
+cd ATmega328P
+make compile-rand-scoreboard
+make run-rand-scoreboard
+```
+
+Then run the Python oracle from the repository root. The default port is
+`COM3`; pass `--port` for the port used by the board:
+
+```bash
+python verification/rand_scoreboard.py --port COM3 --count 1000 --seed 12345
+```
+
+The Python process generates each transaction, sends the 17-byte command
+`[opcode][operand A][operand B]`, receives the 9-byte response
+`[result][status]`, and compares it with its reduced binary64 reference model.
+Use `--seed` to reproduce a failing run. `--no-unsupported` restricts random
+operands to finite, non-special values.

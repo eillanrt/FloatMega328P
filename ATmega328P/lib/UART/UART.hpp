@@ -10,6 +10,8 @@ class UART {
         
     public:
         static void init();
+        static uint8_t receive_byte();
+        static void send_byte(uint8_t byte);
         static void print(const char *str);
         static void print(uint32_t val);
         static void print_P(PGM_P pstr);

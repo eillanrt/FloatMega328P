@@ -1,401 +1,429 @@
-# FloatMega328P Host Library
+# FloatMega328P_Host Library
 
-This directory contains the ATmega328P library that communicates with the FloatMega328P FPGA accelerator.
+This library lets an ATmega328P send floating-point operations to the
+FloatMega328P FPGA.
 
-The ATmega328P is the **host**. It does not perform the floating-point calculation. It sends an operation code and two 64-bit operands to the FPGA, waits for the FPGA to calculate, and reads back a 64-bit result and an 8-bit status byte.
+The ATmega328P is the host. It sends two 64-bit floating-point values to the
+FPGA. The FPGA performs the operation and sends back a 64-bit result and an
+8-bit status value.
 
-This document explains the firmware in simple terms and describes the exact signals and SPI frames that the FPGA RTL must support.
+This manual explains how to use the library from an AVR program.
 
-## Big Picture
+## Contents
 
-The application uses a small API:
+- [What You Need](#what-you-need)
+- [Files](#files)
+- [Basic Use](#basic-use)
+- [Floating-Point Data](#floating-point-data)
+- [Arithmetic API](#arithmetic-api)
+- [Status API](#status-api)
+- [Printing API](#printing-api)
+- [Advanced `_execute()` Function](#advanced-_execute-function)
+- [Hardware Connections](#hardware-connections)
+- [How an Operation Works](#how-an-operation-works)
+- [Complete Example](#complete-example)
+- [Build, Flash, and Verify](#build-flash-and-verify)
+- [Important Notes](#important-notes)
 
-```cpp
-FloatMega328P_Host fpu;
-fpu.init();
+## What You Need
 
-uint64_t result = fpu.add(a, b);
-```
+You need:
 
-The call to `add()` hides the hardware details. Internally, the library performs this conversation:
+- An ATmega328P, such as an Arduino Uno or a compatible board.
+- A FloatMega328P FPGA connected to the SPI and handshake pins.
+- A UART connection for debug and result printing.
+- The AVR-GCC toolchain and `make`.
 
-```text
-ATmega328P                         FPGA
-    |                                |
-    |-- wait for FPGA_READY -------->|
-    |-- SPI: opcode, A, B ---------->|
-    |-- request pulse -------------->|
-    |<-- result-ready ---------------|
-    |-- SPI: result, status -------->|
-    |<-- result-ready goes LOW ------|
-```
-
-The FPGA must provide an SPI slave, a persistent ready output, a command-start input, a persistent result-ready output, and a result/status shift-out path.
+The library uses raw IEEE-754 binary64 values. It does not use the AVR's
+native floating-point types.
 
 ## Files
 
 | File | Purpose |
 | --- | --- |
-| `main.cpp` | Example firmware that uses the library. |
-| `lib/FloatMega328P_Host.hpp` | Public host API and status flags. |
-| `lib/FloatMega328P_Host.cpp` | High-level command and handshake sequence. |
-| `lib/SPI/` | SPI setup and byte/64-bit transfers. |
-| `lib/UART/` | UART setup and debug output. |
+| `main.cpp` | Example firmware and test program. |
+| `rand_scoreboard.cpp` | Binary UART bridge for host-driven randomized verification. |
+| `scoreboard.cpp` | Self-contained fixed-test firmware for legacy board-side testing. |
+| `lib/FloatMega328P_Host.hpp` | Public host-library API. |
+| `lib/FloatMega328P_Host.cpp` | SPI, handshake, arithmetic, and printing implementation. |
+| `lib/SPI/` | SPI setup and data transfer functions. |
+| `lib/UART/` | UART setup and text output functions. |
+| `lib/Timer.cpp` and `lib/Timer.hpp` | Millisecond timer used by the host timeout. |
 
-## Hardware Signals
+## Basic Use
 
-The pin names below are the ATmega328P pins.
-
-| Signal | AVR pin | Direction from host view | Active level | Meaning |
-| --- | --- | --- | --- | --- |
-| SPI CS | `PB2` / D10 | Host to FPGA | LOW | Selects an SPI transaction. |
-| SPI MOSI | `PB3` / D11 | Host to FPGA | N/A | Command bytes sent to the FPGA. |
-| SPI MISO | `PB4` / D12 | FPGA to host | N/A | Result bytes sent by the FPGA. |
-| SPI SCK | `PB5` / D13 | Host to FPGA | N/A | SPI clock. |
-| `HS_TO_FPGA` | `PD7` / D7 | Host to FPGA | HIGH pulse | Tells the FPGA that a complete command is ready. |
-| `HS_TO_MCU` | `PB0` / D8 | FPGA to host | HIGH level | Tells the host that the result can be read. |
-| `FPGA_IS_READY` | `PD4` / D4 | FPGA to host | HIGH level | Tells the host that FPGA initialization is complete. |
-
-The handshake and ready inputs use external pull-down resistors on the PCB. The host disables its internal pull-ups for `PB0` and `PD4`, so they read LOW until the FPGA actively drives them HIGH.
-
-CS uses an external pull-up and is also configured as a host output. The host initializes it HIGH, meaning “FPGA not selected,” and drives it LOW only during an SPI transfer.
-
-## Initialization
-
-The application must call:
+Include the library header, create a host object, and call `init()` before
+using any other library function.
 
 ```cpp
-fpu.init();
-```
-
-`init()` does the following:
-
-1. Initializes SPI.
-2. Initializes UART.
-3. Configures `PD7` as an output and drives it LOW.
-4. Configures `PB0` as an input with its internal pull-up disabled.
-5. Configures `PD4` as an input with its internal pull-up disabled.
-
-SPI uses master mode, SPI mode 0 (`CPOL = 0`, `CPHA = 0`), and approximately a 1 MHz clock when the AVR clock is 16 MHz. MOSI, SCK, and CS are outputs; MISO is an input.
-
-`init()` does not wait for the FPGA and does not perform a calculation. The wait happens when an arithmetic method is called.
-
-## Data Format
-
-The API uses raw IEEE-754 binary64 bit patterns stored in `uint64_t`. The caller passes the bits of the value, not a native AVR `double`.
-
-```cpp
-const uint64_t a = 0x3FF0000000000000ULL; // 1.0
-const uint64_t b = 0x4000000000000000ULL; // 2.0
-```
-
-Every 64-bit value is transferred most-significant byte first. For example:
-
-```text
-0x3FF0000000000000 -> 3F F0 00 00 00 00 00 00
-```
-
-The result uses the same byte order.
-
-## Public Methods
-
-| Method | What it does |
-| --- | --- |
-| `init()` | Configures SPI, UART, and the handshake pins. |
-| `add(A, B)` | Sends opcode `0x00`. |
-| `sub(A, B)` | Sends opcode `0x01`. |
-| `mul(A, B)` | Sends opcode `0x02`. |
-| `div(A, B)` | Sends opcode `0x03`. |
-| `get_status()` | Returns the most recently received status byte. |
-| `is_underflowed()` | Tests status bit 0. |
-| `is_overflowed()` | Tests status bit 1. |
-| `is_unsupported_operand()` | Tests status bit 2. |
-| `is_division_by_zero()` | Tests status bit 3. |
-| `fpga_timed_out()` | Tests the host timeout flag. |
-| `print_status_byte()` | Prints the stored status byte as bits 7 through 0. |
-| `print_fp64_breakdown(raw_bits)` | Prints the sign, exponent, and mantissa fields. |
-
-The print methods only read object state, so they are `const`. Arithmetic methods update `status` after receiving a response, so they are not `const`.
-
-## Exact Operation Sequence
-
-When the application calls:
-
-```cpp
-uint64_t result = fpu.mul(a, b);
-```
-
-the host performs the following steps.
-
-### 1. Wait for FPGA Ready
-
-The host waits for `FPGA_IS_READY` (`PD4`) to become HIGH. The FPGA should hold this signal HIGH continuously while it can accept commands. It is a level, not a short pulse.
-
-The host uses a counter starting at `60000`. If the counter reaches zero, the host sets its timeout flag and returns:
-
-```text
-0xFFFFFFFFFFFFFFFF
-```
-
-This value is generated locally by the host and is not an FPGA result.
-
-### 2. Send the Command
-
-The host asserts CS LOW and sends exactly 17 bytes:
-
-| Byte | Contents |
-| ---: | --- |
-| 0 | Operation code. |
-| 1..8 | Operand A, bits 63..0, MSB first. |
-| 9..16 | Operand B, bits 63..0, MSB first. |
-
-The operation codes are:
-
-| Opcode | Operation |
-| ---: | --- |
-| `0x00` | Add |
-| `0x01` | Subtract |
-| `0x02` | Multiply |
-| `0x03` | Divide |
-
-The FPGA should capture the command while CS is LOW. The command is complete after byte 16.
-
-### 3. End the Command Transaction
-
-The host deasserts CS HIGH. The FPGA should use this edge to recognize that the 17-byte command frame has ended. CS remains HIGH while the FPGA calculates.
-
-### 4. Send the Command-Start Pulse
-
-The host drives `HS_TO_FPGA` HIGH for approximately 1 microsecond, then drives it LOW:
-
-```text
-HS_TO_FPGA:  ____|---- 1 us ----|____
-```
-
-This means: “The command is complete; start the requested operation.” The FPGA should accept the pulse only when it is ready and has a complete command. The pulse is deliberately long enough for FPGA clock-domain synchronization.
-
-### 5. Wait for Result Ready
-
-The host waits for `HS_TO_MCU` (`PB0`) to become HIGH. The FPGA should raise this signal only after it has prepared the result and status byte.
-
-`HS_TO_MCU` is a level, not a short pulse. It must remain HIGH while the host reads the complete response.
-
-This wait also uses a counter starting at `60000`. On timeout, the host sets its timeout flag and returns `0xFFFFFFFFFFFFFFFF`.
-
-### 6. Send the Result
-
-When `HS_TO_MCU` is HIGH, the host asserts CS LOW and clocks exactly 9 bytes from the FPGA:
-
-| Byte | Contents |
-| ---: | --- |
-| 0..7 | Result bits 63..0, MSB first. |
-| 8 | Status byte. |
-
-For each received byte, the AVR sends a dummy `0x00` byte to generate the SPI clock. The FPGA must drive the next result byte on MISO using SPI mode 0.
-
-### 7. Finish the Result Transaction
-
-After the ninth byte, the host waits for `HS_TO_MCU` to become LOW. The FPGA should lower it after all 72 result bits have been shifted out.
-
-Only after observing LOW does the host deassert CS HIGH. The FPGA can then return to its idle state and accept the next command.
-
-## Simple RTL State Machine
-
-An FPGA implementation can be organized like this:
-
-```text
-RESET
-  |
-  v
-NOT_READY -- initialization complete --> READY_IDLE
-                                      |
-                                      | CS LOW
-                                      v
-                         RECEIVE_COMMAND (17 bytes)
-                                      |
-                                      | CS HIGH
-                                      v
-                         WAIT_FOR_START_PULSE
-                                      |
-                                      | HS_TO_FPGA pulse
-                                      v
-                         COMPUTE_OPERATION
-                                      |
-                                      | result and status ready
-                                      v
-                         RESULT_READY (HS_TO_MCU HIGH)
-                                      |
-                                      | CS LOW
-                                      v
-                         SEND_RESULT (9 bytes)
-                                      |
-                                      | 72 bits sent
-                                      v
-                    HS_TO_MCU LOW; wait for CS HIGH
-                                      |
-                                      v
-                                  READY_IDLE
-```
-
-The internal state names may differ, but the external sequence must remain the same.
-
-## SPI Details for RTL
-
-The AVR SPI peripheral is configured as an SPI master in mode 0:
-
-| Property | Value |
-| --- | --- |
-| Clock polarity | `CPOL = 0` |
-| Clock phase | `CPHA = 0` |
-| Bit order | MSB first |
-| Approximate clock | 1 MHz at 16 MHz AVR clock |
-| Command frame | 17 bytes while CS is LOW |
-| Result frame | 9 bytes while CS is LOW |
-
-The command bytes arrive on MOSI. During the result frame, the AVR writes dummy zero bytes and samples MISO. The FPGA must have the first result bit ready according to normal SPI mode-0 timing before the host samples it.
-
-## Status Byte
-
-The FPGA sends one status byte after the 64-bit result. The low four bits mean:
-
-| Bit | Mask | Meaning |
-| ---: | ---: | --- |
-| 0 | `0x01` | Underflow / flush-to-zero. |
-| 1 | `0x02` | Overflow. |
-| 2 | `0x04` | Unsupported operand. |
-| 3 | `0x08` | Division by zero. |
-| 7..4 | `0xF0` | Reserved; normally zero. |
-
-Example:
-
-```text
-Status: 00001010
-             ||||
-             |||+-- bit 0: underflow = 0
-             ||+--- bit 1: overflow = 1
-             |+---- bit 2: unsupported operand = 0
-             +----- bit 3: divide by zero = 1
-```
-
-The host stores the received byte in `status`:
-
-```cpp
-uint64_t result = fpu.div(a, 0x0000000000000000ULL);
-
-if (fpu.is_division_by_zero()) {
-    // Do not treat result as a valid quotient.
-}
-
-fpu.print_status_byte();
-```
-
-`print_status_byte()` prints bits 7 through 0, for example:
-
-```text
-Status: 00001000
-```
-
-The timeout flag is host-local. The current header defines `TIMEOUT_FLAG_MASK` as `0x16`, which overlaps normal FPGA status bits. It should not be generated by the FPGA or treated as a separate wire-level status bit.
-
-## Examples
-
-### Add 1.0 and 2.0
-
-```cpp
-#include <avr/io.h>
-#include <util/delay.h>
+#include <stdint.h>
 #include "lib/FloatMega328P_Host.hpp"
 
 int main(void) {
     FloatMega328P_Host fpu;
     fpu.init();
 
-    const uint64_t a = 0x3FF0000000000000ULL; // 1.0
-    const uint64_t b = 0x4000000000000000ULL; // 2.0
+    const uint64_t one = 0x3FF0000000000000ULL;
+    const uint64_t two = 0x4000000000000000ULL;
+    const uint64_t result = fpu.add(one, two);
 
     while (1) {
-        uint64_t result = fpu.add(a, b);
-        fpu.print_fp64_breakdown(result);
-        fpu.print_status_byte();
-        _delay_ms(500);
     }
 }
 ```
 
-Expected result bits:
+`init()` initializes SPI, UART, the timer, and the FPGA handshake pins.
 
-```text
-1.0 + 2.0 = 0x4008000000000000
-```
+## Floating-Point Data
 
-### Multiply 2.0 and 3.0
+The library uses the bit pattern of an IEEE-754 binary64 value.
 
-```cpp
-FloatMega328P_Host fpu;
-fpu.init();
+Common values are:
 
-const uint64_t a = 0x4000000000000000ULL; // 2.0
-const uint64_t b = 0x4008000000000000ULL; // 3.0
+| Value | 64-bit bit pattern |
+| ---: | --- |
+| `0.0` | `0x0000000000000000ULL` |
+| `1.0` | `0x3FF0000000000000ULL` |
+| `2.0` | `0x4000000000000000ULL` |
+| `3.0` | `0x4008000000000000ULL` |
+| `-1.0` | `0xBFF0000000000000ULL` |
 
-uint64_t result = fpu.mul(a, b);
-fpu.print_fp64_breakdown(result);
-```
-
-Expected result bits:
-
-```text
-2.0 * 3.0 = 0x4018000000000000
-```
-
-### Handle division by zero
+For example, `1.0 + 2.0` is written like this:
 
 ```cpp
-uint64_t result = fpu.div(a, 0x0000000000000000ULL);
+const uint64_t a = 0x3FF0000000000000ULL;
+const uint64_t b = 0x4000000000000000ULL;
+const uint64_t result = fpu.add(a, b);
+```
+
+The expected result is `0x4008000000000000ULL`, which is `3.0`.
+
+Every 64-bit value is transferred over SPI most-significant byte first.
+
+## Arithmetic API
+
+These four functions are the normal way to use the FPGA.
+
+```cpp
+uint64_t add(uint64_t A, uint64_t B);
+uint64_t sub(uint64_t A, uint64_t B);
+uint64_t mul(uint64_t A, uint64_t B);
+uint64_t div(uint64_t A, uint64_t B);
+```
+
+Each function sends the operands to the FPGA, waits for the calculation, and
+returns the result bits.
+
+| Function | Operation code | Operation |
+| --- | ---: | --- |
+| `add(A, B)` | `0x00` | `A + B` |
+| `sub(A, B)` | `0x01` | `A - B` |
+| `mul(A, B)` | `0x02` | `A * B` |
+| `div(A, B)` | `0x03` | `A / B` |
+
+Example:
+
+```cpp
+const uint64_t six = 0x4018000000000000ULL;
+const uint64_t two = 0x4000000000000000ULL;
+
+const uint64_t sum = fpu.add(six, two);
+const uint64_t difference = fpu.sub(six, two);
+const uint64_t product = fpu.mul(six, two);
+const uint64_t quotient = fpu.div(six, two);
+```
+
+The result is a bit pattern. Always check the status after an operation before
+treating the result as a valid mathematical value.
+
+## Status API
+
+The FPGA sends an 8-bit status byte with every result. The host stores the
+most recently received status byte.
+
+```cpp
+uint8_t status = fpu.get_status();
+```
+
+The low four bits have these meanings:
+
+| Constant | Bit | Meaning |
+| --- | ---: | --- |
+| `UNDERFLOWED_FLAG_MASK` | 0 | The result underflowed or was flushed to zero. |
+| `OVERFLOWED_FLAG_MASK` | 1 | The result overflowed. |
+| `UNSUPPORTED_OPERAND_FLAG_MASK` | 2 | An operand is not supported by the FPGA. |
+| `DIVISION_BY_ZERO_FLAG_MASK` | 3 | Division by zero was requested. |
+
+You can test the flags with the helper functions:
+
+```cpp
+const uint64_t result = fpu.div(a, b);
 
 if (fpu.is_division_by_zero()) {
-    // The FPGA payload is a fallback value, not a valid quotient.
-    fpu.print_status_byte();
+    // Do not use result as a normal quotient.
+}
+
+if (fpu.is_overflowed()) {
+    // The result is too large for binary64.
 }
 ```
 
-The FPGA should set status bit 3 and return its defined fallback payload. The host checks the status so the fallback is not mistaken for a valid mathematical result.
+The status helpers are:
 
-## Important Limitations
+```cpp
+bool is_underflowed() const;
+bool is_overflowed() const;
+bool is_unsupported_operand() const;
+bool is_division_by_zero() const;
+```
 
-- Call `init()` before using an arithmetic method.
-- The FPGA must be connected and must assert `FPGA_IS_READY`.
-- The host transfers raw bits; it does not convert values to AVR floating-point types.
-- SPI transfers are blocking. The host waits for each byte to finish.
-- The host uses a `60000`-iteration timeout for ready, result-ready, and result-ready deassertion waits.
-- On timeout, `execute()` returns `0xFFFFFFFFFFFFFFFF` and sets the host timeout flag.
-- On the result-read timeout path, the current code returns before calling `SPI::deassert_chip_select()`. Recovery may require resetting the SPI/FPGA interface.
-- The FPGA should not generate the host timeout flag.
+The host sets `status` to `0xFF` if the FPGA does not assert the result-ready
+signal within the one-second result timeout. The current API does not provide
+a separate timeout flag, so an application that needs to detect this case
+should also check for `fpu.get_status() == 0xFF`.
 
-## Build and Run
+## Printing API
 
-From this directory:
+The printing functions write to the UART initialized by `fpu.init()`.
+
+```cpp
+FloatMega328P_Host::print_hex8(value);
+FloatMega328P_Host::print_hex64(value);
+FloatMega328P_Host::print_operation(op_code);
+fpu.print_fp64_breakdown(value);
+fpu.print_status_byte();
+```
+
+The functions do the following:
+
+| Function | Output |
+| --- | --- |
+| `print_hex8(value)` | Prints an 8-bit value as two hexadecimal digits. |
+| `print_hex64(value)` | Prints a 64-bit value as sixteen hexadecimal digits. |
+| `print_operation(op_code)` | Prints `ADD`, `SUB`, `MUL`, `DIV`, or `???`. |
+| `print_fp64_breakdown(value)` | Prints the sign, exponent, and mantissa fields. |
+| `print_status_byte()` | Prints the stored status as eight bits. |
+
+Example output:
+
+```text
+Sign: + | Exp: 2^1 | Mantissa: 0x8000000000000
+Status: 00000000
+```
+
+The static functions can be called without an object. The object functions
+read the current host state.
+
+## Advanced `_execute()` Function
+
+The library also exposes this lower-level function:
+
+```cpp
+uint64_t _execute(uint64_t A, uint64_t B, uint8_t op_code);
+```
+
+**Prefer `add()`, `sub()`, `mul()`, and `div()` instead.** They give the
+operation a clear name and automatically use the correct operation code.
+
+`_execute()` takes the operation code as its third argument:
+
+```cpp
+const uint64_t result = fpu._execute(a, b, 0x00); // add
+```
+
+Only the lowest two bits of `op_code` are used by the current RTL. The upper
+six bits are ignored. This means that these values select the same operation:
+
+```cpp
+fpu._execute(a, b, 0x00); // add
+fpu._execute(a, b, 0x04); // also treated as add by the RTL
+fpu._execute(a, b, 0xFC); // also treated as add by the RTL
+```
+
+This behavior is an RTL detail and may be easy to misunderstand. Use
+`_execute()` only when you understand the FPGA command format and have a
+specific reason to bypass the named functions. For normal application code,
+use `add()`, `sub()`, `mul()`, or `div()`.
+
+## Hardware Connections
+
+The host uses these ATmega328P pins:
+
+| Signal | AVR pin | Direction | Active level | Purpose |
+| --- | --- | --- | --- | --- |
+| SPI CS | `PB2` / D10 | Host to FPGA | LOW | Selects an SPI transfer. |
+| SPI MOSI | `PB3` / D11 | Host to FPGA | N/A | Sends command bytes. |
+| SPI MISO | `PB4` / D12 | FPGA to host | N/A | Sends result bytes. |
+| SPI SCK | `PB5` / D13 | Host to FPGA | N/A | SPI clock. |
+| `HS_TO_FPGA` | `PD7` / D7 | Host to FPGA | HIGH pulse | Starts an operation. |
+| `HS_TO_MCU` | `PB0` / D8 | FPGA to host | HIGH level | Says that a result is ready. |
+| `FPGA_IS_READY` | `PD4` / D4 | FPGA to host | HIGH level | Says that the FPGA is initialized. |
+
+The host expects external pull-down resistors on `HS_TO_MCU` and
+`FPGA_IS_READY`. The host disables its internal pull-ups on these pins.
+
+SPI uses mode 0, MSB-first, at approximately 1 MHz when the AVR clock is
+16 MHz.
+
+## How an Operation Works
+
+When you call an arithmetic function, the host performs these steps:
+
+1. Waits until `FPGA_IS_READY` is HIGH.
+2. Pulls SPI CS LOW.
+3. Sends one operation byte, eight bytes of operand `A`, and eight bytes of
+   operand `B`.
+4. Pulls SPI CS HIGH.
+5. Pulses `HS_TO_FPGA` HIGH for approximately 5 microseconds.
+6. Waits for `HS_TO_MCU` to become HIGH.
+7. Pulls SPI CS LOW.
+8. Reads one status byte followed by eight result bytes.
+9. Pulls SPI CS HIGH and returns the result.
+
+The result-ready wait has a timeout of approximately one second. If it times
+out, the function returns `0` and stores `0xFF` in the status byte.
+
+The FPGA must keep `HS_TO_MCU` HIGH while the host reads the complete response.
+
+## Complete Example
+
+This example adds two values, prints the result, and checks for errors.
+
+```cpp
+#include <stdint.h>
+#include "lib/FloatMega328P_Host.hpp"
+#include "lib/UART/UART.hpp"
+
+int main(void) {
+    FloatMega328P_Host fpu;
+    fpu.init();
+
+    const uint64_t a = 0x4000000000000000ULL; // 2.0
+    const uint64_t b = 0x4008000000000000ULL; // 3.0
+    const uint64_t result = fpu.add(a, b);
+
+    fpu.print_hex64(result);
+    UART::print("\r\n");
+    fpu.print_fp64_breakdown(result);
+    fpu.print_status_byte();
+
+    if (fpu.is_underflowed() ||
+        fpu.is_overflowed() ||
+        fpu.is_unsupported_operand() ||
+        fpu.is_division_by_zero() ||
+        fpu.get_status() == 0xFF) {
+        UART::print("Operation failed or needs attention\r\n");
+    }
+
+    while (1) {
+    }
+}
+```
+
+## Build, Flash, and Verify
+
+The Makefile is in this directory. On Windows, use `make` if it is installed,
+or use `mingw32-make` with the same targets.
+
+### 1. Configure the serial port
+
+Open `ATmega328P/Makefile` and set `PORT` to the ATmega328P port. For example:
+
+```make
+PORT = COM9
+```
+
+The programmer baud rate and the UART application baud rate are both
+`115200` by default. Close any serial monitor before flashing or running the
+Python scoreboard because only one program can use the COM port at a time.
+
+### 2. Choose a firmware workflow
+
+| Goal | Build | Flash |
+| --- | --- | --- |
+| Run the simple example | `make compile-main` | `make run-main` |
+| Run the legacy board-side tests | `make compile-scoreboard` | `make run-scoreboard` |
+| Run randomized host-side tests | `make compile-rand-scoreboard` | `make run-rand-scoreboard` |
+
+The `run-*` targets automatically build the required firmware first, so the
+separate compile command is optional. The randomized workflow is the
+recommended verification flow described below.
+
+### 3. Run randomized verification
+
+From the repository root, first flash the binary UART bridge:
 
 ```bash
-make
-make flash
+cd ATmega328P
+make run-rand-scoreboard
+cd ..
+```
+
+Then start the Python scoreboard. The script is located in
+`verification/rand_scoreboard.py`, not in `ATmega328P`:
+
+```bash
+python verification/rand_scoreboard.py --port COM9 --count 1000 --seed 12345
+```
+
+The Python program:
+
+1. Opens the UART at `115200` baud.
+2. Waits for the ATmega328P bootloader reset to finish.
+3. Generates random opcodes and 64-bit operands.
+4. Sends each 17-byte command to the ATmega328P.
+5. Receives the 9-byte result/status response.
+6. Compares the response with the RTL-compatible Python reference model.
+
+Use `--seed` to reproduce a run. Start with a small count while debugging:
+
+```bash
+python verification/rand_scoreboard.py --port COM9 --count 10 --seed 12345
+```
+
+Useful options:
+
+```text
+--port COM9             Serial port
+--count 1000            Number of transactions
+--seed 12345            Reproducible random sequence
+--timeout 2             UART response timeout in seconds
+--startup-delay 2       Bootloader wait after opening the port
+--no-unsupported       Generate only finite, non-special operands
+```
+
+### 4. Monitor text output
+
+The example and legacy board-side scoreboard print text over UART. Start the
+monitor from `ATmega328P` after flashing:
+
+```bash
 make monitor
 ```
 
-`make` builds the AVR program. `make flash` programs the configured board. `make monitor` opens the UART monitor using the port and baud rate configured in the `Makefile`.
+Do not run `make monitor` at the same time as `rand_scoreboard.py`; the
+randomized scoreboard uses the same serial port for binary packets.
 
-## Summary for the RTL Author
+### 5. Clean generated files
 
-The FPGA must:
+To remove object files, ELF files, and HEX files:
 
-1. Keep `FPGA_IS_READY` LOW during reset and initialization.
-2. Drive `FPGA_IS_READY` HIGH when ready.
-3. Receive 17 bytes while CS is LOW: opcode, 8 bytes of A, and 8 bytes of B.
-4. Wait for CS HIGH, then detect the `HS_TO_FPGA` HIGH pulse.
-5. Compute the selected operation.
-6. Prepare 8 result bytes and 1 status byte.
-7. Drive `HS_TO_MCU` HIGH and hold it HIGH.
-8. When CS goes LOW, shift out the 9-byte response MSB first.
-9. After 72 bits, drive `HS_TO_MCU` LOW.
-10. Wait for CS HIGH, then accept the next command.
+```bash
+make clean
+```
 
-If the RTL follows this sequence, the high-level calls `add()`, `sub()`, `mul()`, and `div()` can use the FPGA without knowing the low-level SPI details.
+If the Python scoreboard reports `received 0 of 9 bytes`, verify that the
+randomized firmware was flashed, the selected COM port is correct, no monitor
+has the port open, and the FPGA is powered and asserting `FPGA_IS_READY`.
+
+## Important Notes
+
+- Call `fpu.init()` before calling an arithmetic or printing function.
+- The arithmetic functions are blocking. They wait for the FPGA to finish.
+- Pass raw 64-bit IEEE-754 bit patterns, not AVR `float` or `double` values.
+- Always check the status after an operation when correctness matters.
+- A result status of `0xFF` means that the result-ready wait timed out.
+- The host does not expose a separate timeout helper in the current API.
+- The FPGA must hold `FPGA_IS_READY` HIGH when it can accept commands.
+- The FPGA must hold `HS_TO_MCU` HIGH until the complete response is read.
+- Use `_execute()` only for advanced code that intentionally handles opcodes.

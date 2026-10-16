@@ -1,34 +1,50 @@
-#include <avr/io.h>
-#include <util/delay.h>
+// Simple FloatMega328P host-library example.
+//
+// This program shows the intended application flow:
+//   1. Create the host object.
+//   2. Initialize the hardware.
+//   3. Use add(), sub(), mul(), or div().
+//   4. Check the status.
+//   5. Print the result when debugging.
+
+#include <stdint.h>
+
 #include "lib/FloatMega328P_Host.hpp"
+#include "lib/UART/UART.hpp"
 
 int main(void) {
+    // The host object communicates with the FloatMega328P FPGA.
     FloatMega328P_Host fpu;
     fpu.init();
 
-    _delay_ms(250);
+    // Values are passed as IEEE-754 binary64 bit patterns.
+    // 2.0 = 0x4000000000000000
+    // 3.0 = 0x4008000000000000
+    const uint64_t two = 0x4000000000000000ULL;
+    const uint64_t three = 0x4008000000000000ULL;
 
-    // Simple transaction: send two 64-bit floating-point operands,
-    // wait for the FPGA result, and print its IEEE-754 breakdown.
-    const uint64_t opA = 0x3FF0000000000000ULL; // 1.0
-    const uint64_t opB = 0x0000000000000000ULL; // 2.0
-    uint8_t status = 0;
+    // Use the named arithmetic functions in normal application code.
+    // The result should be 5.0: 0x4014000000000000.
+    const uint64_t result = fpu.add(two, three);
 
-    while (1) {
-        uint64_t result = fpu.div(opA, opB); // 2 SPI txn
-        
-        if (fpu.is_division_by_zero()){
-            UART::print("Division by zero error.\r\n");
-        }
+    UART::print("2.0 + 3.0 = 0x");
+    fpu.print_hex64(result);
+    UART::print("\r\n");
 
-        fpu.div(0x3FF0000000000000ULL, 0x0400000000000000ULL); // 1.0 / 2.0
-       
-        fpu.is_division_by_zero();
+    // This prints the sign, exponent, and mantissa fields.
+    fpu.print_fp64_breakdown(result);
 
-        status = fpu.get_status();
-        
-        _delay_ms(500);
+    // Always inspect the status when the result must be trusted.
+    fpu.print_status_byte();
+    if (fpu.is_underflowed() ||
+        fpu.is_overflowed() ||
+        fpu.is_unsupported_operand() ||
+        fpu.is_division_by_zero() ||
+        fpu.get_status() == 0xFF) {
+        UART::print("The operation reported an error.\r\n");
     }
 
-    return 0;
+    // Keep the application running after the one-time example.
+    while (1) {
+    }
 }
