@@ -5,7 +5,7 @@ F_CPU = 16000000UL
 PROGRAMMER = arduino
 BAUD = 115200
 # Update PORT to match your system (e.g., COM3 on Windows, /dev/ttyUSB0 or /dev/ttyACM0 on Linux)
-PORT = COM8
+PORT = COM9
 
 # Serial Monitor Baud Rate (set to whatever UART baud you configured in your code, e.g., 9600 or 115200)
 MONITOR_BAUD = 115200
@@ -20,36 +20,57 @@ INCLUDES = -I. -Ilib -Ilib/SPI -Ilib/UART
 
 CXXFLAGS = -mmcu=$(MCU) -DF_CPU=$(F_CPU) -Os -Wall -Wextra $(INCLUDES)
 
-TARGET = main
+# The two applications use the same library sources but have different
+# entry points and output files.
+LIB_SRCS = lib/FloatMega328P_Host.cpp \
+           lib/SPI/SPI.cpp \
+           lib/UART/UART.cpp \
+           lib/Timer.cpp
 
-# List all source files
-SRCS = main.cpp \
-       lib/FloatMega328P_Host.cpp \
-       lib/SPI/SPI.cpp \
-       lib/UART/UART.cpp
+LIB_OBJS = $(LIB_SRCS:.cpp=.o)
+MAIN_ELF = main.elf
+MAIN_HEX = main.hex
+SCOREBOARD_ELF = scoreboard.elf
+SCOREBOARD_HEX = scoreboard.hex
 
-# Generate object file list
-OBJS = $(SRCS:.cpp=.o)
+.PHONY: all compile-main compile-scoreboard run-main run-scoreboard monitor clean
 
-all: $(TARGET).hex
-	$(SIZE) $(TARGET).elf
+# Build the simple library-usage example by default.
+all: compile-main
+
+compile-main: $(MAIN_HEX)
+	$(SIZE) $(MAIN_ELF)
+
+compile-scoreboard: $(SCOREBOARD_HEX)
+	$(SIZE) $(SCOREBOARD_ELF)
+
+# On an embedded board, "run" means flash the selected application.
+run-main: $(MAIN_HEX)
+	$(AVRDUDE) -c $(PROGRAMMER) -p m328p -P $(PORT) -b $(BAUD) -D -U flash:w:$(MAIN_HEX):i
+
+run-scoreboard: $(SCOREBOARD_HEX)
+	$(AVRDUDE) -c $(PROGRAMMER) -p m328p -P $(PORT) -b $(BAUD) -D -U flash:w:$(SCOREBOARD_HEX):i
 
 %.o: %.cpp
 	$(CXX) $(CXXFLAGS) -c $< -o $@
 
-$(TARGET).elf: $(OBJS)
-	$(CXX) -mmcu=$(MCU) $(OBJS) -o $@
+$(MAIN_ELF): main.o $(LIB_OBJS)
+	$(CXX) -mmcu=$(MCU) $^ -o $@
 
-$(TARGET).hex: $(TARGET).elf
+$(SCOREBOARD_ELF): scoreboard.o $(LIB_OBJS)
+	$(CXX) -mmcu=$(MCU) $^ -o $@
+
+$(MAIN_HEX): $(MAIN_ELF)
 	$(OBJCOPY) -O ihex -R .eeprom $< $@
 
-# Flash via Arduino USB bootloader
-flash: $(TARGET).hex
-	$(AVRDUDE) -c $(PROGRAMMER) -p m328p -P $(PORT) -b $(BAUD) -D -U flash:w:$(TARGET).hex:i
+$(SCOREBOARD_HEX): $(SCOREBOARD_ELF)
+	$(OBJCOPY) -O ihex -R .eeprom $< $@
 
 # Read serial output using Python's built-in serial monitor
 monitor:
 	python -m serial.tools.miniterm $(PORT) $(MONITOR_BAUD)
 
 clean:
-	rm -f $(OBJS) $(TARGET).elf $(TARGET).hex
+	rm -f main.o scoreboard.o $(LIB_OBJS) \
+		$(MAIN_ELF) $(MAIN_HEX) \
+		$(SCOREBOARD_ELF) $(SCOREBOARD_HEX)

@@ -12,14 +12,21 @@
 class FloatMega328P_Host {
     private:
         uint8_t status = 0;
+
+        static void print_hex_nibble(uint8_t value);
+        static void print_hex32(uint32_t value);
+        static void print_signed16(int16_t value);
        
 
     public:
         void init();
+        static void print_hex8(uint8_t value);
+        static void print_hex64(uint64_t value);
+        static void print_operation(uint8_t op_code);
         void print_fp64_breakdown(uint64_t raw_bits) const;
         void print_status_byte() const;
 
-        uint64_t execute(uint64_t A, uint64_t B, uint8_t op_code);
+        uint64_t _execute(uint64_t A, uint64_t B, uint8_t op_code);
         uint64_t add(uint64_t A, uint64_t B);
         uint64_t sub(uint64_t A, uint64_t B);
         uint64_t mul(uint64_t A, uint64_t B);

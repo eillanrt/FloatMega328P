@@ -307,10 +307,10 @@ This subsection defines the result frame sent from the FPGA to the ATmega328P.
 The FPGA shall return one result frame of 9 bytes (72 bits):
 
 ```
-[R0..R7][STATUS]
+[STATUS][R0..R7]
 ```
 
-The first 8 bytes are the IEEE-754 binary64 result payload, transmitted most-significant byte first. The ninth byte is the status byte, transmitted after the result payload. The result frame is transmitted only after the ATmega328P has detected `o_hs_to_mcu = HIGH`, driven `i_spi_cs_n` LOW, and begun the result transaction.
+The first byte is the status byte. The following 8 bytes are the IEEE-754 binary64 result payload, transmitted most-significant byte first. The result frame is transmitted only after the ATmega328P has detected `o_hs_to_mcu = HIGH`, driven `i_spi_cs_n` LOW, and begun the result transaction.
 
 The status byte shall use the following bit encoding:
 
@@ -345,7 +345,7 @@ For result R (R0..R7):
 - R7 is transmitted last and contains the lowest-order 8 bits
 - together: [R0 R1 R2 R3 R4 R5 R6 R7]
 
-The status byte is transmitted immediately after R7. The complete result transfer is therefore 72 bits: 64 bits of result payload followed by 8 bits of status.
+The status byte is transmitted immediately before R0. The complete result transfer is therefore 72 bits: 8 bits of status followed by 64 bits of result payload.
 
 In practice, each 64-bit value is an 8-byte array sent from the highest-order byte to the lowest-order byte. This makes host-side unpacking straightforward.
 

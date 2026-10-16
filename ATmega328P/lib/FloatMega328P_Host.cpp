@@ -6,6 +6,7 @@
 
 #include "SPI/SPI.hpp"
 #include "UART/UART.hpp"
+#include "Timer.hpp"
 #include "FloatMega328P_Host.hpp"
 
 #define HS_TO_FPGA_PIN PD7
@@ -15,6 +16,7 @@
 void FloatMega328P_Host::init() {
     SPI::init();
     UART::init();
+    Timer::init();
 
     //    HS_TO_FPGA as output, initialize LOW (no request)
     DDRD |= (1 << HS_TO_FPGA_PIN);
@@ -29,7 +31,7 @@ void FloatMega328P_Host::init() {
     PORTD &= ~(1 << FPGA_IS_READY_PIN); // Clear bit to disable pull-up
 }
 
-uint64_t FloatMega328P_Host::execute(uint64_t A, uint64_t B, uint8_t op_code) {
+uint64_t FloatMega328P_Host::_execute(uint64_t A, uint64_t B, uint8_t op_code) {
     uint64_t result = 0;
 
     // Wait for the FPGA to finish initialization before starting a command.
@@ -45,48 +47,92 @@ uint64_t FloatMega328P_Host::execute(uint64_t A, uint64_t B, uint8_t op_code) {
     SPI::deassert_chip_select();
     // 1st txn ends here
 
-    // Tell the FPGA to start computing. Assert hs_to_fpga for 1us, then deassert. This is a handshake signal to the FPGA that the request is ready.
+    // Tell the FPGA to start computing. Assert hs_to_fpga for 5us, then deassert.
     // Hold the request long enough for the FPGA clock-domain synchronizer.
     PORTD |= (1 << HS_TO_FPGA_PIN);
-    _delay_us(1);
+    _delay_us(5);
     PORTD &= ~(1 << HS_TO_FPGA_PIN);
 
-    // Wait for the FPGA to signal that the result is ready.
-    while (!(PINB & (1 << HS_TO_MCU_PIN))) {}
+    // Wait for the FPGA to signal that the result is ready. Match the
+    // Arduino host's one-second timeout behavior.
+    const uint32_t start_ms = Timer::millis();
+    while (!(PINB & (1 << HS_TO_MCU_PIN)) &&
+           (uint32_t)(Timer::millis() - start_ms) < 1000) {}
+
+    if (!(PINB & (1 << HS_TO_MCU_PIN))) {
+        status = 0xFF;
+        return 0;
+    }
 
     // 2nd SPI txn, FPGA -> ATmega328P
     SPI::assert_chip_select();
     
-    result = SPI::receive_64_bit();
     status = SPI::receive_8_bit();
+    result = SPI::receive_64_bit();
 
     SPI::deassert_chip_select();
     // 2nd txn ends here
    
     return result;
 }
+
+void FloatMega328P_Host::print_hex8(uint8_t value) {
+    static const char digits[] = "0123456789ABCDEF";
+    UART::send_byte(digits[value >> 4]);
+    UART::send_byte(digits[value & 0x0F]);
+}
+
+void FloatMega328P_Host::print_hex_nibble(uint8_t value) {
+    static const char digits[] = "0123456789ABCDEF";
+    UART::send_byte(digits[value & 0x0F]);
+}
+
+void FloatMega328P_Host::print_hex64(uint64_t value) {
+    for (int8_t byte_index = 7; byte_index >= 0; --byte_index) {
+        print_hex8((uint8_t)(value >> (byte_index * 8)));
+    }
+}
+
+void FloatMega328P_Host::print_hex32(uint32_t value) {
+    for (int8_t byte_index = 3; byte_index >= 0; --byte_index) {
+        print_hex8((uint8_t)(value >> (byte_index * 8)));
+    }
+}
+
+void FloatMega328P_Host::print_signed16(int16_t value) {
+    if (value < 0) {
+        UART::send_byte('-');
+        value = -value;
+    }
+    UART::print((uint32_t)value);
+}
+
+void FloatMega328P_Host::print_operation(uint8_t op_code) {
+    static const char names[][4] = {"ADD", "SUB", "MUL", "DIV"};
+    if (op_code < 4) {
+        UART::print(names[op_code]);
+    } else {
+        UART::print("???");
+    }
+}
+
 void FloatMega328P_Host::print_fp64_breakdown(uint64_t raw_bits) const {
-    // Extract components
-    uint8_t sign = (raw_bits >> 63) & 0x01;
-    int16_t exp = (int16_t)((raw_bits >> 52) & 0x7FF) - 1023; // Unbiased exponent
-    uint64_t mantissa = raw_bits & 0xFFFFFFFFFFFFFULL;        // 52 bits
+    const uint8_t sign = (uint8_t)(raw_bits >> 63);
+    const int16_t exponent = (int16_t)((raw_bits >> 52) & 0x7FF) - 1023;
+    const uint64_t mantissa = raw_bits & 0x000FFFFFFFFFFFFFULL;
+    const uint32_t mantissa_high = (uint32_t)(mantissa >> 32);
+    const uint32_t mantissa_low = (uint32_t)mantissa;
 
-    // Split mantissa for 32-bit AVR printf compatibility
-    uint32_t mant_high = (uint32_t)(mantissa >> 32);
-    uint32_t mant_low  = (uint32_t)(mantissa & 0xFFFFFFFF);
-
-    char buf[64];
-    
-    // snprintf_P and PSTR keep this long format string in Flash (PROGMEM)
-    // rather than eating up your precious 2KB of SRAM.
-    snprintf_P(buf, sizeof(buf), 
-               PSTR("Sign: %c | Exp: 2^%d | Mantissa: 0x%05lX%08lX\r\n"), 
-               sign ? '-' : '+', 
-               exp, 
-               mant_high, 
-               mant_low);
-
-    UART::print(buf);
+    UART::print("Sign: ");
+    UART::send_byte(sign ? '-' : '+');
+    UART::print(" | Exp: 2^");
+    print_signed16(exponent);
+    UART::print(" | Mantissa: 0x");
+    print_hex_nibble((uint8_t)(mantissa_high >> 16));
+    print_hex8((uint8_t)(mantissa_high >> 8));
+    print_hex8((uint8_t)mantissa_high);
+    print_hex32(mantissa_low);
+    UART::print("\r\n");
 }
 
 void FloatMega328P_Host::print_status_byte() const {
@@ -98,17 +144,17 @@ void FloatMega328P_Host::print_status_byte() const {
 }
 
 uint64_t FloatMega328P_Host::add(uint64_t A, uint64_t B) {
-    return execute(A, B, 0x00);
+    return _execute(A, B, 0x00);
 }
 
 uint64_t FloatMega328P_Host::sub(uint64_t A, uint64_t B) {
-    return execute(A, B, 0x01);
+    return _execute(A, B, 0x01);
 }
 
 uint64_t FloatMega328P_Host::mul(uint64_t A, uint64_t B) {
-    return execute(A, B, 0x02);
+    return _execute(A, B, 0x02);
 }
 
 uint64_t FloatMega328P_Host::div(uint64_t A, uint64_t B) {
-    return execute(A, B, 0x03);
+    return _execute(A, B, 0x03);
 }
