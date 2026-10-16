@@ -1,3 +1,6 @@
+// Legacy scoreboard.cpp for ATmega328P
+// used to test the FloatMega328P coprocessor with a set of predefined test cases.
+
 #include <avr/io.h>
 #include <avr/pgmspace.h>
 #include <util/delay.h>
