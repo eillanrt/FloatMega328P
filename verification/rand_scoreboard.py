@@ -12,6 +12,7 @@ from serial import Serial
 COMMAND_SIZE = 17
 RESPONSE_SIZE = 9
 OPERATIONS = (0, 1, 2, 3)
+OPERATION_NAMES = ("ADD", "SUB", "MUL", "DIV")
 
 
 def bits_to_float(value):
@@ -145,16 +146,40 @@ def main():
 
             if (actual_result, actual_status) == (expected_result, expected_status):
                 passed += 1
+                outcome = "PASS"
             else:
                 failed += 1
-                print(
-                    f"FAIL {index}: op={op_code} "
-                    f"A=0x{operand_a:016X} B=0x{operand_b:016X} "
-                    f"got=0x{actual_result:016X}/0x{actual_status:02X} "
-                    f"expected=0x{expected_result:016X}/0x{expected_status:02X}"
-                )
+                outcome = "FAIL"
 
-    print(f"Total: {passed + failed}  Passed: {passed}  Failed: {failed}")
+            print(
+                f"[{index:04d}] {OPERATION_NAMES[op_code]} "
+                f"A=0x{operand_a:016X} B=0x{operand_b:016X} "
+                f"RESULT=0x{actual_result:016X}/0x{actual_status:02X} "
+                f"EXPECTED=0x{expected_result:016X}/0x{expected_status:02X} "
+                f"{outcome}"
+            )
+
+    if failed == 0:
+        print(r"""
+ _____ _____ ____ _____   ____   _    ____ ____
+|_   _| ____/ ___|_   _|  |  _ \ / \  / ___/ ___|
+  | | |  _| \___ \ | |    | |_) / _ \ \___ \___ \
+  | | | |___ ___) || |    |  __/ ___ \ ___) |__) |
+  |_| |_____|____/ |_|    |_| /_/   \_\____/____/
+""")
+    else:
+        print(r"""
+ _____ _____ ____ _____   _____ _    ___ _
+|_   _| ____/ ___|_   _|  |  ___/ \  |_ _| |
+  | | |  _| \___ \ | |    | |_ / _ \  | || |
+  | | | |___ ___) || |    |  _/ ___ \ | || |___
+  |_| |_____|____/ |_|    |_|/_/   \_\___|_____|
+""")
+
+    print("Regression Summary")
+    print(f"Total: {passed + failed}")
+    print(f"Passed: {passed}")
+    print(f"Failed: {failed}")
     raise SystemExit(1 if failed else 0)
 
 
