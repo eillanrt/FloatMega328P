@@ -35,7 +35,14 @@ uint64_t FloatMega328P_Host::_execute(uint64_t A, uint64_t B, uint8_t op_code) {
     uint64_t result = 0;
 
     // Wait for the FPGA to finish initialization before starting a command.
-    while (!(PIND & (1 << FPGA_IS_READY_PIN))) {}
+    const uint32_t ready_start_ms = Timer::millis();
+    while (!(PIND & (1 << FPGA_IS_READY_PIN)) &&
+           (uint32_t)(Timer::millis() - ready_start_ms) < 1000) {}
+
+    if (!(PIND & (1 << FPGA_IS_READY_PIN))) {
+        status = 0xFF;
+        return 0;
+    }
 
     // 1st SPI txn, ATmega328P -> FPGA
     SPI::assert_chip_select();

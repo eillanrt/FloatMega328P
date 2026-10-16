@@ -22,7 +22,7 @@ This manual explains how to use the library from an AVR program.
 - [Hardware Connections](#hardware-connections)
 - [How an Operation Works](#how-an-operation-works)
 - [Complete Example](#complete-example)
-- [Build, Flash, and Monitor](#build-flash-and-monitor)
+- [Build, Flash, and Verify](#build-flash-and-verify)
 - [Important Notes](#important-notes)
 
 ## What You Need
@@ -42,6 +42,8 @@ native floating-point types.
 | File | Purpose |
 | --- | --- |
 | `main.cpp` | Example firmware and test program. |
+| `rand_scoreboard.cpp` | Binary UART bridge for host-driven randomized verification. |
+| `scoreboard.cpp` | Self-contained fixed-test firmware for legacy board-side testing. |
 | `lib/FloatMega328P_Host.hpp` | Public host-library API. |
 | `lib/FloatMega328P_Host.cpp` | SPI, handshake, arithmetic, and printing implementation. |
 | `lib/SPI/` | SPI setup and data transfer functions. |
@@ -318,46 +320,101 @@ int main(void) {
 }
 ```
 
-## Build, Flash, and Monitor
+## Build, Flash, and Verify
 
-Run these commands from the `ATmega328P` directory.
+The Makefile is in this directory. On Windows, use `make` if it is installed,
+or use `mingw32-make` with the same targets.
 
-Build the simple library-usage example:
+### 1. Configure the serial port
 
-```bash
-make compile-main
+Open `ATmega328P/Makefile` and set `PORT` to the ATmega328P port. For example:
+
+```make
+PORT = COM9
 ```
 
-Flash the example to the board:
+The programmer baud rate and the UART application baud rate are both
+`115200` by default. Close any serial monitor before flashing or running the
+Python scoreboard because only one program can use the COM port at a time.
+
+### 2. Choose a firmware workflow
+
+| Goal | Build | Flash |
+| --- | --- | --- |
+| Run the simple example | `make compile-main` | `make run-main` |
+| Run the legacy board-side tests | `make compile-scoreboard` | `make run-scoreboard` |
+| Run randomized host-side tests | `make compile-rand-scoreboard` | `make run-rand-scoreboard` |
+
+The `run-*` targets automatically build the required firmware first, so the
+separate compile command is optional. The randomized workflow is the
+recommended verification flow described below.
+
+### 3. Run randomized verification
+
+From the repository root, first flash the binary UART bridge:
 
 ```bash
-make run-main
+cd ATmega328P
+make run-rand-scoreboard
+cd ..
 ```
 
-Build the 100-case scoreboard:
+Then start the Python scoreboard. The script is located in
+`verification/rand_scoreboard.py`, not in `ATmega328P`:
 
 ```bash
-make compile-scoreboard
+python verification/rand_scoreboard.py --port COM9 --count 1000 --seed 12345
 ```
 
-Flash the scoreboard to the board:
+The Python program:
+
+1. Opens the UART at `115200` baud.
+2. Waits for the ATmega328P bootloader reset to finish.
+3. Generates random opcodes and 64-bit operands.
+4. Sends each 17-byte command to the ATmega328P.
+5. Receives the 9-byte result/status response.
+6. Compares the response with the RTL-compatible Python reference model.
+
+Use `--seed` to reproduce a run. Start with a small count while debugging:
 
 ```bash
-make run-scoreboard
+python verification/rand_scoreboard.py --port COM9 --count 10 --seed 12345
 ```
 
-Open the UART monitor after flashing either program:
+Useful options:
+
+```text
+--port COM9             Serial port
+--count 1000            Number of transactions
+--seed 12345            Reproducible random sequence
+--timeout 2             UART response timeout in seconds
+--startup-delay 2       Bootloader wait after opening the port
+--no-unsupported       Generate only finite, non-special operands
+```
+
+### 4. Monitor text output
+
+The example and legacy board-side scoreboard print text over UART. Start the
+monitor from `ATmega328P` after flashing:
 
 ```bash
 make monitor
 ```
 
-`make` is also an alias for `make compile-main`.
+Do not run `make monitor` at the same time as `rand_scoreboard.py`; the
+randomized scoreboard uses the same serial port for binary packets.
 
-Before flashing, check the `PORT` setting in the `Makefile`. On Windows it may
-look like `COM9`.
+### 5. Clean generated files
 
-The monitor baud rate must match `MONITOR_BAUD` in the `Makefile`.
+To remove object files, ELF files, and HEX files:
+
+```bash
+make clean
+```
+
+If the Python scoreboard reports `received 0 of 9 bytes`, verify that the
+randomized firmware was flashed, the selected COM port is correct, no monitor
+has the port open, and the FPGA is powered and asserting `FPGA_IS_READY`.
 
 ## Important Notes
 
