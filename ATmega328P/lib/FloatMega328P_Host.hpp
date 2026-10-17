@@ -9,9 +9,17 @@
 #define DIVISION_BY_ZERO_FLAG_MASK 0x08
 // #define TIMEOUT_FLAG_MASK 0x10
 
+struct FloatMega328P_TransactionTiming {
+    uint32_t ready_wait_us;
+    uint32_t send_us;
+    uint32_t compute_wait_us;
+    uint32_t receive_us;
+};
+
 class FloatMega328P_Host {
     private:
         uint8_t status = 0;
+        FloatMega328P_TransactionTiming last_timing = {0, 0, 0, 0};
 
         static void print_hex_nibble(uint8_t value);
         static void print_hex32(uint32_t value);
@@ -33,6 +41,7 @@ class FloatMega328P_Host {
         uint64_t div(uint64_t A, uint64_t B);
 
         uint8_t get_status() const { return status; }
+        FloatMega328P_TransactionTiming get_last_timing() const { return last_timing; }
 
         bool is_underflowed() const { return status & UNDERFLOWED_FLAG_MASK; };
         bool is_overflowed() const { return status & OVERFLOWED_FLAG_MASK; };
