@@ -48,7 +48,7 @@ native floating-point types.
 | `lib/FloatMega328P_Host.cpp` | SPI, handshake, arithmetic, and printing implementation. |
 | `lib/SPI/` | SPI setup and data transfer functions. |
 | `lib/UART/` | UART setup and text output functions. |
-| `lib/Timer.cpp` and `lib/Timer.hpp` | Millisecond timer used by the host timeout. |
+| `lib/Timer/` | Millisecond timer used by the host timeout. |
 
 ## Basic Use
 
@@ -351,7 +351,7 @@ recommended verification flow described below.
 
 ### 3. Run randomized verification
 
-From the repository root, first flash the binary UART bridge:
+From the repository root, build and flash the binary UART bridge:
 
 ```bash
 cd ATmega328P
@@ -359,8 +359,8 @@ make run-rand-scoreboard
 cd ..
 ```
 
-Then start the Python scoreboard. The script is located in
-`verification/rand_scoreboard.py`, not in `ATmega328P`:
+Then run the Python scoreboard manually from the repository root. The default
+run performs 1000 transactions:
 
 ```bash
 python verification/rand_scoreboard.py --port COM9 --count 1000 --seed 12345

@@ -14,12 +14,9 @@ void SPI::init() {
     // 2. Set CS high (inactive) initially
     PORTB |= (1 << CS_PIN);
 
-    // 3. Configure SPCR (SPI Control Register):
-    //    SPE  = 1 -> Enable SPI
-    //    MSTR = 1 -> Master Mode
-    //    SPR0 = 1 -> Prescaler f_osc/16 (1 MHz @ 16MHz clock; safe for prototyping)
-    //    CPOL = 0, CPHA = 0 -> SPI Mode 0 (standard default)
-    SPCR = (1 << SPE) | (1 << MSTR) | (1 << SPR0); 
+    // 3. Configure SPI mode 0 at f_osc/4 (4 MHz at 16 MHz CPU clock).
+    SPCR = (1 << SPE) | (1 << MSTR);
+    SPSR &= ~(1 << SPI2X);
 }
 
 void SPI::assert_chip_select() {

@@ -1,20 +1,113 @@
 #!/usr/bin/env python
+import argparse
+import re
 import sys
+import time
+
 
 def main():
-    if len(sys.argv) != 2:
-        print("Usage: python benchmark.py <test_vectors.json>")
-        sys.exit(1)
-
-    test_vectors_file = sys.argv[1]
+    parser = argparse.ArgumentParser(description="Read the ATmega328P benchmark output.")
+    parser.add_argument("--port", required=True, help="Serial port, for example COM9")
+    parser.add_argument("--baud", type=int, default=115200)
+    parser.add_argument("--timeout", type=float, default=15.0)
+    args = parser.parse_args()
 
     try:
-        with open(test_vectors_file, "r") as f:
-            test_vectors = f.read()
-            print(f"Successfully read test vectors from {test_vectors_file}")
-    except Exception as e:
-        print(f"Error reading test vectors file: {e}")
-        sys.exit(1)
+        import serial
+    except ImportError:
+        print("pyserial is required: python -m pip install pyserial", file=sys.stderr)
+        return 1
+
+    measurements = {}
+    operations = ("ADD", "MUL", "DIV")
+    phases = ("READY", "SEND", "WAIT", "RECEIVE")
+    iterations = None
+    precision = "unknown"
+    deadline = time.monotonic() + args.timeout
+    try:
+        with serial.Serial(args.port, args.baud, timeout=0.5) as connection:
+            while time.monotonic() < deadline:
+                line = connection.readline().decode("ascii", errors="replace").strip()
+                if not line:
+                    continue
+                match = re.match(
+                    r"^(NATIVE|OFFLOAD)_(ADD|MUL|DIV)_US:\s*(\d+)\s+us$", line
+                )
+                if match:
+                    measurements[(match.group(1), match.group(2))] = int(match.group(3))
+                phase_match = re.match(
+                    r"^(ADD|MUL|DIV)_(READY|SEND|WAIT|RECEIVE)_US:\s*(\d+)\s+us$",
+                    line,
+                )
+                if phase_match:
+                    measurements[(phase_match.group(1), phase_match.group(2))] = int(
+                        phase_match.group(3)
+                    )
+                iteration_match = re.match(r"^ITERATIONS:\s*(\d+)$", line)
+                if iteration_match:
+                    iterations = int(iteration_match.group(1))
+                precision_match = re.match(r"^PRECISION:\s*(.+)$", line)
+                if precision_match:
+                    precision = precision_match.group(1)
+                if line == "BENCHMARK_END":
+                    break
+    except serial.SerialException as error:
+        print(f"Serial error: {error}", file=sys.stderr)
+        return 1
+
+    if iterations is None or iterations == 0:
+        print("Benchmark output did not include a valid iteration count.", file=sys.stderr)
+        return 1
+
+    print("\n=== FloatMega328P Benchmark ===")
+    print("Configuration")
+    print(f"  Precision:  {precision}")
+    print(f"  Iterations: {iterations}")
+    print("\nEnd-to-end average per operation")
+    print("  Operation       Native       Offloaded       Result")
+    print("  ------------------------------------------------------")
+    timing_rows = []
+    for operation in operations:
+        native_key = ("NATIVE", operation)
+        offload_key = ("OFFLOAD", operation)
+        if native_key not in measurements or offload_key not in measurements:
+            print(f"Missing timing for {operation}.", file=sys.stderr)
+            return 1
+
+        native_us = measurements[native_key]
+        offload_us = measurements[offload_key]
+        native_per_operation = native_us / iterations
+        offload_per_operation = offload_us / iterations
+        if native_us:
+            comparison = f"{offload_us / native_us:.1f}x slower"
+        else:
+            comparison = "below 4 us resolution"
+        timing_rows.append(
+            (operation, native_per_operation, offload_per_operation, comparison)
+        )
+        for phase in phases:
+            phase_key = (operation, phase)
+            if phase_key not in measurements:
+                print(f"Missing {phase} timing for {operation}.", file=sys.stderr)
+                return 1
+    for operation, native_per_operation, offload_per_operation, comparison in timing_rows:
+        print(
+            f"  {operation:<14} {native_per_operation:>8.3f} us "
+            f"{offload_per_operation:>11.3f} us   {comparison}"
+        )
+
+    print("\nOffload phase breakdown per operation")
+    print("  Operation       Ready     SPI send   FPGA wait   SPI receive")
+    print("  ------------------------------------------------------------")
+    for operation in operations:
+        print(
+            f"  {operation:<14} "
+            f"{measurements[(operation, 'READY')]:>5} us   "
+            f"{measurements[(operation, 'SEND')]:>7} us   "
+            f"{measurements[(operation, 'WAIT')]:>8} us   "
+            f"{measurements[(operation, 'RECEIVE')]:>10} us"
+        )
+    return 0
 
 if __name__ == "__main__":
     main()

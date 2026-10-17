@@ -112,8 +112,8 @@ make compile-rand-scoreboard
 make run-rand-scoreboard
 ```
 
-Then run the Python oracle from the repository root. The default port is
-`COM3`; pass `--port` for the port used by the board:
+Then run the Python oracle manually from the repository root. The default port
+is `COM3`; pass `--port` for the port used by the board:
 
 ```bash
 python verification/rand_scoreboard.py --port COM3 --count 1000 --seed 12345

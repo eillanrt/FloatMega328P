@@ -6,7 +6,7 @@
 
 #include "SPI/SPI.hpp"
 #include "UART/UART.hpp"
-#include "Timer.hpp"
+#include "Timer/Timer.hpp"
 #include "FloatMega328P_Host.hpp"
 
 #define HS_TO_FPGA_PIN PD7
@@ -33,11 +33,17 @@ void FloatMega328P_Host::init() {
 
 uint64_t FloatMega328P_Host::_execute(uint64_t A, uint64_t B, uint8_t op_code) {
     uint64_t result = 0;
+    last_timing.ready_wait_us = 0;
+    last_timing.send_us = 0;
+    last_timing.compute_wait_us = 0;
+    last_timing.receive_us = 0;
 
     // Wait for the FPGA to finish initialization before starting a command.
+    const uint32_t ready_start_us = Timer::micros();
     const uint32_t ready_start_ms = Timer::millis();
     while (!(PIND & (1 << FPGA_IS_READY_PIN)) &&
            (uint32_t)(Timer::millis() - ready_start_ms) < 1000) {}
+    last_timing.ready_wait_us = Timer::micros() - ready_start_us;
 
     if (!(PIND & (1 << FPGA_IS_READY_PIN))) {
         status = 0xFF;
@@ -45,6 +51,7 @@ uint64_t FloatMega328P_Host::_execute(uint64_t A, uint64_t B, uint8_t op_code) {
     }
 
     // 1st SPI txn, ATmega328P -> FPGA
+    const uint32_t send_start_us = Timer::micros();
     SPI::assert_chip_select();
 
     SPI::send_8_bit(op_code);
@@ -52,10 +59,12 @@ uint64_t FloatMega328P_Host::_execute(uint64_t A, uint64_t B, uint8_t op_code) {
     SPI::send_64_bit(B);
 
     SPI::deassert_chip_select();
+    last_timing.send_us = Timer::micros() - send_start_us;
     // 1st txn ends here
 
     // Tell the FPGA to start computing. Assert hs_to_fpga for 5us, then deassert.
     // Hold the request long enough for the FPGA clock-domain synchronizer.
+    const uint32_t compute_start_us = Timer::micros();
     PORTD |= (1 << HS_TO_FPGA_PIN);
     _delay_us(5);
     PORTD &= ~(1 << HS_TO_FPGA_PIN);
@@ -65,6 +74,7 @@ uint64_t FloatMega328P_Host::_execute(uint64_t A, uint64_t B, uint8_t op_code) {
     const uint32_t start_ms = Timer::millis();
     while (!(PINB & (1 << HS_TO_MCU_PIN)) &&
            (uint32_t)(Timer::millis() - start_ms) < 1000) {}
+    last_timing.compute_wait_us = Timer::micros() - compute_start_us;
 
     if (!(PINB & (1 << HS_TO_MCU_PIN))) {
         status = 0xFF;
@@ -72,12 +82,14 @@ uint64_t FloatMega328P_Host::_execute(uint64_t A, uint64_t B, uint8_t op_code) {
     }
 
     // 2nd SPI txn, FPGA -> ATmega328P
+    const uint32_t receive_start_us = Timer::micros();
     SPI::assert_chip_select();
     
     status = SPI::receive_8_bit();
     result = SPI::receive_64_bit();
 
     SPI::deassert_chip_select();
+    last_timing.receive_us = Timer::micros() - receive_start_us;
     // 2nd txn ends here
    
     return result;

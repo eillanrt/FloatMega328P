@@ -28,3 +28,21 @@ uint32_t Timer::millis() {
 
     return current_ticks;
 }
+
+uint32_t Timer::micros() {
+    uint32_t current_ms;
+    uint8_t timer_ticks;
+    uint8_t saved_sreg = SREG;
+
+    cli();
+    current_ms = ms_ticks;
+    timer_ticks = TCNT0;
+    if (TIFR0 & (1 << OCF0A)) {
+        ++current_ms;
+        timer_ticks = TCNT0;
+    }
+    SREG = saved_sreg;
+
+    // Timer0 runs at 16 MHz / 64, so each counter tick is 4 microseconds.
+    return (current_ms * 1000UL) + ((uint32_t)timer_ticks * 4UL);
+}
