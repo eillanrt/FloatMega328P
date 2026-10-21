@@ -38,7 +38,6 @@ uint64_t FloatMega328P_Host::_execute(const uint64_t& A, const uint64_t& B, uint
     const uint32_t ready_start_us = Timer::micros();
 #endif
 
-    // Lightweight timeout loop (~10us per iteration up to ~1 second)
     uint32_t timeout_counter = 0;
     while (!(PIND & (1 << FPGA_IS_READY_PIN)) && ++timeout_counter < 100000) {
         _delay_us(10);
@@ -100,6 +99,33 @@ uint64_t FloatMega328P_Host::_execute(const uint64_t& A, const uint64_t& B, uint
 #endif
    
     return result;
+}
+
+void FloatMega328P_Host::execute_batch(const uint64_t* A_array, const uint64_t* B_array, const uint8_t* op_array, uint64_t* result_array, uint16_t batch_size) {
+    uint32_t timeout_counter = 0;
+    while (!(PIND & (1 << FPGA_IS_READY_PIN)) && ++timeout_counter < 100000) { _delay_us(10); }
+
+    SPI::assert_chip_select();
+    for (uint16_t i = 0; i < batch_size; ++i) {
+        SPI::send_8_bit(op_array[i]);
+        SPI::send_64_bit(A_array[i]);
+        SPI::send_64_bit(B_array[i]);
+    }
+    SPI::deassert_chip_select();
+
+    PORTD |= (1 << HS_TO_FPGA_PIN);
+    _delay_us(5);
+    PORTD &= ~(1 << HS_TO_FPGA_PIN);
+
+    timeout_counter = 0;
+    while (!(PINB & (1 << HS_TO_MCU_PIN)) && ++timeout_counter < 100000) { _delay_us(10); }
+
+    SPI::assert_chip_select();
+    for (uint16_t i = 0; i < batch_size; ++i) {
+        status = SPI::receive_8_bit();
+        result_array[i] = SPI::receive_64_bit();
+    }
+    SPI::deassert_chip_select();
 }
 
 uint64_t FloatMega328P_Host::add(const uint64_t& A, const uint64_t& B) { return _execute(A, B, 0x00); }
