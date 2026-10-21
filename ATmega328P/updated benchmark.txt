@@ -1,0 +1,71 @@
+#include <stdint.h>
+
+#include "lib/FloatMega328P_Host.hpp"
+#include "lib/Timer/Timer.hpp"
+#include "lib/UART/UART.hpp"
+
+// Reduced from 100 to 50 to fit within the ATmega328P's 2048 bytes of SRAM
+#define BATCH_SIZE 50 
+
+static void print_duration(const char *label, uint32_t value) {
+    UART::print(label);
+    UART::print(value);
+    UART::print(" us\r\n");
+}
+
+int main(void) {
+    FloatMega328P_Host fpu;
+    fpu.init();
+
+    volatile double native_a = 6.0;
+    volatile double native_b = 3.0;
+    volatile double native_add_result = 0.0;
+    
+    const uint64_t offload_a = 0x4018000000000000ULL;
+    const uint64_t offload_b = 0x4008000000000000ULL;
+    
+    // Arrays for batched data
+    uint64_t offload_A_arr[BATCH_SIZE];
+    uint64_t offload_B_arr[BATCH_SIZE];
+    uint8_t offload_OP_arr[BATCH_SIZE];
+    uint64_t offload_RESULT_arr[BATCH_SIZE];
+
+    for (uint16_t i = 0; i < BATCH_SIZE; ++i) {
+        offload_A_arr[i] = offload_a;
+        offload_B_arr[i] = offload_b;
+        offload_OP_arr[i] = 0x00; // 0x00 is ADD
+    }
+
+    UART::print("BENCHMARK_START\r\n");
+    UART::print("BATCH SIZE: ");
+    UART::print((uint32_t)BATCH_SIZE);
+    UART::print("\r\nPRECISION: native double / FPGA binary64\r\n");
+
+    // Native execution
+    const uint32_t native_start = Timer::micros();
+    for (uint16_t index = 0; index < BATCH_SIZE; ++index) {
+        native_add_result = native_a + native_b;
+    }
+    const uint32_t native_add_elapsed = (Timer::micros() - native_start) / BATCH_SIZE;
+
+    // Batched offload execution
+    const uint32_t offload_start = Timer::micros();
+    
+    fpu.execute_batch(offload_A_arr, offload_B_arr, offload_OP_arr, offload_RESULT_arr, BATCH_SIZE);
+    
+    const uint32_t offload_add_elapsed = (Timer::micros() - offload_start) / BATCH_SIZE;
+
+    // Print Results
+    print_duration("NATIVE_ADD_US (Per Op): ", native_add_elapsed);
+    print_duration("OFFLOAD_ADD_US (Per Op): ", offload_add_elapsed);
+
+    UART::print("NATIVE_RESULT: ");
+    UART::print((uint32_t)native_add_result);
+    
+    UART::print("\r\nOFFLOAD_RESULT[0]: 0x");
+    fpu.print_hex64(offload_RESULT_arr[0]);
+    UART::print("\r\nBENCHMARK_END\r\n");
+
+    while (1) {
+    }
+}
