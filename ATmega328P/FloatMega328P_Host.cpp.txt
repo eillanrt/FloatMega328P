@@ -1,0 +1,175 @@
+#include <stdio.h>
+#include <avr/io.h>
+#include <util/delay.h>
+#include <avr/pgmspace.h>
+
+#include "SPI/SPI.hpp"
+#include "UART/UART.hpp"
+#include "Timer/Timer.hpp"
+#include "FloatMega328P_Host.hpp"
+
+#define HS_TO_FPGA_PIN PD7
+#define HS_TO_MCU_PIN PB0
+#define FPGA_IS_READY_PIN PD4
+
+void FloatMega328P_Host::init() {
+    SPI::init();
+    UART::init();
+    Timer::init();
+
+    DDRD |= (1 << HS_TO_FPGA_PIN);
+    PORTD &= ~(1 << HS_TO_FPGA_PIN);
+    
+    DDRB &= ~(1 << HS_TO_MCU_PIN);
+    PORTB &= ~(1 << HS_TO_MCU_PIN); 
+
+    DDRD &= ~(1 << FPGA_IS_READY_PIN);
+    PORTD &= ~(1 << FPGA_IS_READY_PIN); 
+}
+
+uint64_t FloatMega328P_Host::_execute(const uint64_t& A, const uint64_t& B, uint8_t op_code) {
+    uint64_t result = 0;
+
+#if ENABLE_PROFILING
+    last_timing.ready_wait_us = 0;
+    last_timing.send_us = 0;
+    last_timing.compute_wait_us = 0;
+    last_timing.receive_us = 0;
+    const uint32_t ready_start_us = Timer::micros();
+#endif
+
+    // Lightweight timeout loop (~10us per iteration up to ~1 second)
+    uint32_t timeout_counter = 0;
+    while (!(PIND & (1 << FPGA_IS_READY_PIN)) && ++timeout_counter < 100000) {
+        _delay_us(10);
+    }
+
+#if ENABLE_PROFILING
+    last_timing.ready_wait_us = Timer::micros() - ready_start_us;
+#endif
+
+    if (!(PIND & (1 << FPGA_IS_READY_PIN))) {
+        status = 0xFF;
+        return 0;
+    }
+
+#if ENABLE_PROFILING
+    const uint32_t send_start_us = Timer::micros();
+#endif
+
+    SPI::assert_chip_select();
+    SPI::send_8_bit(op_code);
+    SPI::send_64_bit(A);
+    SPI::send_64_bit(B);
+    SPI::deassert_chip_select();
+
+#if ENABLE_PROFILING
+    last_timing.send_us = Timer::micros() - send_start_us;
+    const uint32_t compute_start_us = Timer::micros();
+#endif
+
+    PORTD |= (1 << HS_TO_FPGA_PIN);
+    _delay_us(5);
+    PORTD &= ~(1 << HS_TO_FPGA_PIN);
+
+    timeout_counter = 0;
+    while (!(PINB & (1 << HS_TO_MCU_PIN)) && ++timeout_counter < 100000) {
+        _delay_us(10);
+    }
+
+#if ENABLE_PROFILING
+    last_timing.compute_wait_us = Timer::micros() - compute_start_us;
+#endif
+
+    if (!(PINB & (1 << HS_TO_MCU_PIN))) {
+        status = 0xFF;
+        return 0;
+    }
+
+#if ENABLE_PROFILING
+    const uint32_t receive_start_us = Timer::micros();
+#endif
+
+    SPI::assert_chip_select();
+    status = SPI::receive_8_bit();
+    result = SPI::receive_64_bit();
+    SPI::deassert_chip_select();
+
+#if ENABLE_PROFILING
+    last_timing.receive_us = Timer::micros() - receive_start_us;
+#endif
+   
+    return result;
+}
+
+uint64_t FloatMega328P_Host::add(const uint64_t& A, const uint64_t& B) { return _execute(A, B, 0x00); }
+uint64_t FloatMega328P_Host::sub(const uint64_t& A, const uint64_t& B) { return _execute(A, B, 0x01); }
+uint64_t FloatMega328P_Host::mul(const uint64_t& A, const uint64_t& B) { return _execute(A, B, 0x02); }
+uint64_t FloatMega328P_Host::div(const uint64_t& A, const uint64_t& B) { return _execute(A, B, 0x03); }
+
+void FloatMega328P_Host::print_hex8(uint8_t value) {
+    static const char digits[] = "0123456789ABCDEF";
+    UART::send_byte(digits[value >> 4]);
+    UART::send_byte(digits[value & 0x0F]);
+}
+
+void FloatMega328P_Host::print_hex_nibble(uint8_t value) {
+    static const char digits[] = "0123456789ABCDEF";
+    UART::send_byte(digits[value & 0x0F]);
+}
+
+void FloatMega328P_Host::print_hex64(uint64_t value) {
+    for (int8_t byte_index = 7; byte_index >= 0; --byte_index) {
+        print_hex8((uint8_t)(value >> (byte_index * 8)));
+    }
+}
+
+void FloatMega328P_Host::print_hex32(uint32_t value) {
+    for (int8_t byte_index = 3; byte_index >= 0; --byte_index) {
+        print_hex8((uint8_t)(value >> (byte_index * 8)));
+    }
+}
+
+void FloatMega328P_Host::print_signed16(int16_t value) {
+    if (value < 0) {
+        UART::send_byte('-');
+        value = -value;
+    }
+    UART::print((uint32_t)value);
+}
+
+void FloatMega328P_Host::print_operation(uint8_t op_code) {
+    static const char names[][4] = {"ADD", "SUB", "MUL", "DIV"};
+    if (op_code < 4) {
+        UART::print(names[op_code]);
+    } else {
+        UART::print("???");
+    }
+}
+
+void FloatMega328P_Host::print_fp64_breakdown(uint64_t raw_bits) const {
+    const uint8_t sign = (uint8_t)(raw_bits >> 63);
+    const int16_t exponent = (int16_t)((raw_bits >> 52) & 0x7FF) - 1023;
+    const uint64_t mantissa = raw_bits & 0x000FFFFFFFFFFFFFULL;
+    const uint32_t mantissa_high = (uint32_t)(mantissa >> 32);
+    const uint32_t mantissa_low = (uint32_t)mantissa;
+
+    UART::print("Sign: ");
+    UART::send_byte(sign ? '-' : '+');
+    UART::print(" | Exp: 2^");
+    print_signed16(exponent);
+    UART::print(" | Mantissa: 0x");
+    print_hex_nibble((uint8_t)(mantissa_high >> 16));
+    print_hex8((uint8_t)(mantissa_high >> 8));
+    print_hex8((uint8_t)mantissa_high);
+    print_hex32(mantissa_low);
+    UART::print("\r\n");
+}
+
+void FloatMega328P_Host::print_status_byte() const {
+    UART::print("Status: ");
+    for (int8_t bit_index = 7; bit_index >= 0; --bit_index) {
+        UART::print((status & (1 << bit_index)) ? "1" : "0");
+    }
+    UART::print("\r\n");
+}
