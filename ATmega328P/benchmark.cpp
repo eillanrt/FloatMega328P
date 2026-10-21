@@ -1,4 +1,5 @@
 #include <stdint.h>
+#include <string.h>
 
 #include "lib/FloatMega328P_Host.hpp"
 #include "lib/Timer/Timer.hpp"
@@ -10,6 +11,12 @@ static void print_duration(const char *label, uint32_t value) {
     UART::print(label);
     UART::print(value);
     UART::print(" us\r\n");
+}
+
+static uint64_t double_to_bits(double value) {
+    uint64_t bits = 0;
+    memcpy(&bits, &value, sizeof(bits));
+    return bits;
 }
 
 struct TimingTotals {
@@ -57,18 +64,22 @@ int main(void) {
     volatile double native_a = 6.0;
     volatile double native_b = 3.0;
     volatile double native_add_result = 0.0;
+    volatile double native_sub_result = 0.0;
     volatile double native_mul_result = 0.0;
     volatile double native_div_result = 0.0;
     const uint64_t offload_a = 0x4018000000000000ULL;
     const uint64_t offload_b = 0x4008000000000000ULL;
     uint64_t offload_add_result = 0;
+    uint64_t offload_sub_result = 0;
     uint64_t offload_mul_result = 0;
     uint64_t offload_div_result = 0;
     TimingTotals add_timing_totals = {0, 0, 0, 0};
+    TimingTotals sub_timing_totals = {0, 0, 0, 0};
     TimingTotals mul_timing_totals = {0, 0, 0, 0};
     TimingTotals div_timing_totals = {0, 0, 0, 0};
 
     fpu.add(offload_a, offload_b);
+    fpu.sub(offload_a, offload_b);
     fpu.mul(offload_a, offload_b);
     fpu.div(offload_a, offload_b);
 
@@ -89,6 +100,19 @@ int main(void) {
         add_timing(&add_timing_totals, fpu.get_last_timing());
     }
     const uint32_t offload_add_elapsed = Timer::micros() - offload_start;
+
+    const uint32_t native_sub_start = Timer::micros();
+    for (uint16_t index = 0; index < BENCHMARK_ITERATIONS; ++index) {
+        native_sub_result = native_a - native_b;
+    }
+    const uint32_t native_sub_elapsed = Timer::micros() - native_sub_start;
+
+    const uint32_t offload_sub_start = Timer::micros();
+    for (uint16_t index = 0; index < BENCHMARK_ITERATIONS; ++index) {
+        offload_sub_result = fpu.sub(offload_a, offload_b);
+        add_timing(&sub_timing_totals, fpu.get_last_timing());
+    }
+    const uint32_t offload_sub_elapsed = Timer::micros() - offload_sub_start;
 
     const uint32_t native_mul_start = Timer::micros();
     for (uint16_t index = 0; index < BENCHMARK_ITERATIONS; ++index) {
@@ -118,21 +142,29 @@ int main(void) {
 
     print_duration("NATIVE_ADD_US: ", native_add_elapsed);
     print_duration("OFFLOAD_ADD_US: ", offload_add_elapsed);
+    print_duration("NATIVE_SUB_US: ", native_sub_elapsed);
+    print_duration("OFFLOAD_SUB_US: ", offload_sub_elapsed);
     print_duration("NATIVE_MUL_US: ", native_mul_elapsed);
     print_duration("OFFLOAD_MUL_US: ", offload_mul_elapsed);
     print_duration("NATIVE_DIV_US: ", native_div_elapsed);
     print_duration("OFFLOAD_DIV_US: ", offload_div_elapsed);
     print_timing_breakdown("ADD", add_timing_totals, BENCHMARK_ITERATIONS);
+    print_timing_breakdown("SUB", sub_timing_totals, BENCHMARK_ITERATIONS);
     print_timing_breakdown("MUL", mul_timing_totals, BENCHMARK_ITERATIONS);
     print_timing_breakdown("DIV", div_timing_totals, BENCHMARK_ITERATIONS);
     UART::print("NATIVE_RESULTS: ");
-    UART::print((uint32_t)native_add_result);
-    UART::print(", ");
-    UART::print((uint32_t)native_mul_result);
-    UART::print(", ");
-    UART::print((uint32_t)native_div_result);
+    UART::print("0x");
+    fpu.print_hex64(double_to_bits(native_add_result));
+    UART::print(", 0x");
+    fpu.print_hex64(double_to_bits(native_sub_result));
+    UART::print(", 0x");
+    fpu.print_hex64(double_to_bits(native_mul_result));
+    UART::print(", 0x");
+    fpu.print_hex64(double_to_bits(native_div_result));
     UART::print("\r\nOFFLOAD_RESULTS: 0x");
     fpu.print_hex64(offload_add_result);
+    UART::print(", 0x");
+    fpu.print_hex64(offload_sub_result);
     UART::print(", 0x");
     fpu.print_hex64(offload_mul_result);
     UART::print(", 0x");
