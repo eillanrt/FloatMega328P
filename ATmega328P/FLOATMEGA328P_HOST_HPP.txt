@@ -7,8 +7,13 @@
 #define UNSUPPORTED_OPERAND_FLAG_MASK 0x04
 #define DIVISION_BY_ZERO_FLAG_MASK 0x08
 
-// Set to 0 to remove the ~51us overhead from timer calculations
+// Set to 0 to entirely remove the ~51us overhead from the critical path
 #define ENABLE_PROFILING 0 
+
+// Hardware SPI clock on a 16 MHz AVR: 4 (fosc/4) or 8 (fosc/2)
+#ifndef FLOATMEGA328P_SPI_MHZ
+#define FLOATMEGA328P_SPI_MHZ 8
+#endif
 
 struct FloatMega328P_TransactionTiming {
     uint32_t ready_wait_us;
@@ -32,12 +37,17 @@ class FloatMega328P_Host {
         void print_fp64_breakdown(uint64_t raw_bits) const;
         void print_status_byte() const;
         
-        // Operands passed by constant reference to avoid 16-byte stack copies
+        // Single operations pass by reference
         uint64_t _execute(const uint64_t& A, const uint64_t& B, uint8_t op_code);
         uint64_t add(const uint64_t& A, const uint64_t& B);
         uint64_t sub(const uint64_t& A, const uint64_t& B);
         uint64_t mul(const uint64_t& A, const uint64_t& B);
         uint64_t div(const uint64_t& A, const uint64_t& B);
+
+        // Batched operation: returns false on bad size or handshake timeout (status = 0xFF).
+        // status_array[i] receives the per-operation status byte.
+        // batch_size must not exceed the FPGA input FIFO depth.
+        bool execute_batch(const uint64_t* A_array, const uint64_t* B_array, const uint8_t* op_array, uint64_t* result_array, uint8_t* status_array, uint16_t batch_size);
         
         uint8_t get_status() const { return status; }
         FloatMega328P_TransactionTiming get_last_timing() const { return last_timing; }
