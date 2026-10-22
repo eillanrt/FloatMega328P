@@ -47,18 +47,21 @@ uint8_t SPI::receive_8_bit() {
     return SPDR;
 }
 
+// FIX: avoid variable 64-bit shifts (slow on AVR); read the bytes through a pointer instead.
+// AVR is little-endian, so the MSB is at +7 and we send MSB first as before.
 void SPI::send_64_bit(uint64_t data) {
-    for (int8_t byte_index = 7; byte_index >= 0; --byte_index) {
-        uint8_t byte_to_send = (data >> (byte_index * 8)) & 0xFF;
-        send_8_bit(byte_to_send);
+    const uint8_t *p = reinterpret_cast<const uint8_t *>(&data) + 7;
+    for (uint8_t i = 0; i < 8; ++i) {
+        send_8_bit(*p--);
     }
 }
 
+// FIX: same idea, write each received byte straight into the result (MSB first), no shifts.
 uint64_t SPI::receive_64_bit() {
-    uint64_t result = 0;
-    for (int8_t byte_index = 7; byte_index >= 0; --byte_index) {
-        uint8_t received_byte = receive_8_bit();
-        result |= (static_cast<uint64_t>(received_byte) << (byte_index * 8));
+    uint64_t result;
+    uint8_t *p = reinterpret_cast<uint8_t *>(&result) + 7;
+    for (uint8_t i = 0; i < 8; ++i) {
+        *p-- = receive_8_bit();
     }
     return result;
 }
