@@ -12,19 +12,49 @@
 #define HS_TO_MCU_PIN PB0
 #define FPGA_IS_READY_PIN PD4
 
+// ~0.75 s worst case at 16 MHz (tight poll loop, no per-iteration delay)
+#define POLL_LIMIT 2000000UL
+
+static inline bool wait_fpga_ready() {
+    uint32_t n = POLL_LIMIT;
+    while (!(PIND & (1 << FPGA_IS_READY_PIN)) && --n) {}
+    return (PIND & (1 << FPGA_IS_READY_PIN));
+}
+
+static inline bool wait_result_ready() {
+    uint32_t n = POLL_LIMIT;
+    while (!(PINB & (1 << HS_TO_MCU_PIN)) && --n) {}
+    return (PINB & (1 << HS_TO_MCU_PIN));
+}
+
+// FPGA samples HS_to_FPGA through a 2-FF sync at 50 MHz, 1 us is plenty
+static inline void pulse_start() {
+    PORTD |= (1 << HS_TO_FPGA_PIN);
+    _delay_us(1);
+    PORTD &= ~(1 << HS_TO_FPGA_PIN);
+}
+
 void FloatMega328P_Host::init() {
     SPI::init();
     UART::init();
     Timer::init();
 
+    // Hardware SPI clock (SPI mode 0 stays as configured by SPI::init)
+    SPCR &= ~((1 << SPR1) | (1 << SPR0));
+#if FLOATMEGA328P_SPI_MHZ == 8
+    SPSR |= (1 << SPI2X);      // fosc/2 = 8 MHz
+#else
+    SPSR &= ~(1 << SPI2X);     // fosc/4 = 4 MHz
+#endif
+
     DDRD |= (1 << HS_TO_FPGA_PIN);
     PORTD &= ~(1 << HS_TO_FPGA_PIN);
-    
+
     DDRB &= ~(1 << HS_TO_MCU_PIN);
-    PORTB &= ~(1 << HS_TO_MCU_PIN); 
+    PORTB &= ~(1 << HS_TO_MCU_PIN);
 
     DDRD &= ~(1 << FPGA_IS_READY_PIN);
-    PORTD &= ~(1 << FPGA_IS_READY_PIN); 
+    PORTD &= ~(1 << FPGA_IS_READY_PIN);
 }
 
 uint64_t FloatMega328P_Host::_execute(const uint64_t& A, const uint64_t& B, uint8_t op_code) {
@@ -38,16 +68,13 @@ uint64_t FloatMega328P_Host::_execute(const uint64_t& A, const uint64_t& B, uint
     const uint32_t ready_start_us = Timer::micros();
 #endif
 
-    uint32_t timeout_counter = 0;
-    while (!(PIND & (1 << FPGA_IS_READY_PIN)) && ++timeout_counter < 100000) {
-        _delay_us(10);
-    }
+    const bool ready = wait_fpga_ready();
 
 #if ENABLE_PROFILING
     last_timing.ready_wait_us = Timer::micros() - ready_start_us;
 #endif
 
-    if (!(PIND & (1 << FPGA_IS_READY_PIN))) {
+    if (!ready) {
         status = 0xFF;
         return 0;
     }
@@ -67,20 +94,14 @@ uint64_t FloatMega328P_Host::_execute(const uint64_t& A, const uint64_t& B, uint
     const uint32_t compute_start_us = Timer::micros();
 #endif
 
-    PORTD |= (1 << HS_TO_FPGA_PIN);
-    _delay_us(5);
-    PORTD &= ~(1 << HS_TO_FPGA_PIN);
-
-    timeout_counter = 0;
-    while (!(PINB & (1 << HS_TO_MCU_PIN)) && ++timeout_counter < 100000) {
-        _delay_us(10);
-    }
+    pulse_start();
+    const bool done = wait_result_ready();
 
 #if ENABLE_PROFILING
     last_timing.compute_wait_us = Timer::micros() - compute_start_us;
 #endif
 
-    if (!(PINB & (1 << HS_TO_MCU_PIN))) {
+    if (!done) {
         status = 0xFF;
         return 0;
     }
@@ -97,35 +118,48 @@ uint64_t FloatMega328P_Host::_execute(const uint64_t& A, const uint64_t& B, uint
 #if ENABLE_PROFILING
     last_timing.receive_us = Timer::micros() - receive_start_us;
 #endif
-   
+
     return result;
 }
 
-void FloatMega328P_Host::execute_batch(const uint64_t* A_array, const uint64_t* B_array, const uint8_t* op_array, uint64_t* result_array, uint16_t batch_size) {
-    uint32_t timeout_counter = 0;
-    while (!(PIND & (1 << FPGA_IS_READY_PIN)) && ++timeout_counter < 100000) { _delay_us(10); }
+// Batch: N packets in (CS toggled per packet), one start pulse, N results out (CS toggled per result).
+bool FloatMega328P_Host::execute_batch(const uint64_t* A_array, const uint64_t* B_array, const uint8_t* op_array, uint64_t* result_array, uint8_t* status_array, uint16_t batch_size) {
+    if (batch_size == 0) {
+        status = 0xFF;
+        return false;
+    }
 
-    SPI::assert_chip_select();
+    if (!wait_fpga_ready()) {
+        status = 0xFF;
+        return false;
+    }
+
+    // CS toggles per 136-bit packet: FPGA latches each packet on cs_rising
     for (uint16_t i = 0; i < batch_size; ++i) {
+        SPI::assert_chip_select();
         SPI::send_8_bit(op_array[i]);
         SPI::send_64_bit(A_array[i]);
         SPI::send_64_bit(B_array[i]);
+        SPI::deassert_chip_select();
     }
-    SPI::deassert_chip_select();
 
-    PORTD |= (1 << HS_TO_FPGA_PIN);
-    _delay_us(5);
-    PORTD &= ~(1 << HS_TO_FPGA_PIN);
+    pulse_start();
 
-    timeout_counter = 0;
-    while (!(PINB & (1 << HS_TO_MCU_PIN)) && ++timeout_counter < 100000) { _delay_us(10); }
+    if (!wait_result_ready()) {
+        status = 0xFF;
+        return false;
+    }
 
-    SPI::assert_chip_select();
+    // CS toggles per 72-bit result: FPGA pops the output FIFO on cs_falling
     for (uint16_t i = 0; i < batch_size; ++i) {
-        status = SPI::receive_8_bit();
+        SPI::assert_chip_select();
+        status_array[i] = SPI::receive_8_bit();
         result_array[i] = SPI::receive_64_bit();
+        SPI::deassert_chip_select();
     }
-    SPI::deassert_chip_select();
+
+    status = 0;
+    return true;
 }
 
 uint64_t FloatMega328P_Host::add(const uint64_t& A, const uint64_t& B) { return _execute(A, B, 0x00); }
