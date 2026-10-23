@@ -123,6 +123,6 @@ module spi_hs_batch #(
         end
     end
 
-    assign o_MISO = cs_active ? tx_shift[DATA_WIDTH-1] : 1'bz;
+    assign o_MISO = cs_active ? tx_shift[DATA_WIDTH-1] : 1'b0;
 
 endmodule
