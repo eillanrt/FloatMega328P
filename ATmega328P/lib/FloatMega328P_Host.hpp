@@ -7,8 +7,10 @@
 #define UNSUPPORTED_OPERAND_FLAG_MASK 0x04
 #define DIVISION_BY_ZERO_FLAG_MASK 0x08
 
-// Set to 0 to entirely remove the ~51us overhead from the critical path
-#define ENABLE_PROFILING 0 
+// Set to 1 for per-transaction timing; the benchmark enables this explicitly.
+#ifndef ENABLE_PROFILING
+#define ENABLE_PROFILING 0
+#endif
 
 // Hardware SPI clock on a 16 MHz AVR: 4 (fosc/4) or 8 (fosc/2)
 #ifndef FLOATMEGA328P_SPI_MHZ

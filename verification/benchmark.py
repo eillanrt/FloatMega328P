@@ -92,7 +92,20 @@ def main():
         native_per_operation = native_us / iterations
         offload_per_operation = offload_us / iterations
         if native_us:
-            comparison = f"{offload_us / native_us:.1f}x slower"
+            if offload_us < native_us:
+                percent_faster = (native_us - offload_us) * 100 / native_us
+                comparison = (
+                    f"{native_us / offload_us:.1f}x faster "
+                    f"({percent_faster:.0f}% faster)"
+                )
+            elif offload_us > native_us:
+                percent_slower = (offload_us - native_us) * 100 / native_us
+                comparison = (
+                    f"{offload_us / native_us:.1f}x slower "
+                    f"({percent_slower:.0f}% slower)"
+                )
+            else:
+                comparison = "same speed"
         else:
             comparison = "below 4 us resolution"
         timing_rows.append(

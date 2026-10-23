@@ -30,6 +30,8 @@ LIB_SRCS = lib/FloatMega328P_Host.cpp \
 		   lib/Timer/Timer.cpp
 
 LIB_OBJS = $(LIB_SRCS:.cpp=.o)
+BENCHMARK_LIB_OBJS = benchmark_FloatMega328P_Host.o \
+                     $(filter-out lib/FloatMega328P_Host.o,$(LIB_OBJS))
 MAIN_ELF = main.elf
 MAIN_HEX = main.hex
 SCOREBOARD_ELF = scoreboard.elf
@@ -77,6 +79,9 @@ run-benchmark: $(BENCHMARK_HEX)
 
 benchmark.o: CXXFLAGS += -mdouble=64
 
+benchmark_FloatMega328P_Host.o: lib/FloatMega328P_Host.cpp
+	$(CXX) $(CXXFLAGS) -mdouble=64 -DENABLE_PROFILING=1 -c $< -o $@
+
 $(MAIN_ELF): main.o $(LIB_OBJS)
 	$(CXX) -mmcu=$(MCU) $^ -o $@
 
@@ -86,7 +91,7 @@ $(SCOREBOARD_ELF): scoreboard.o $(LIB_OBJS)
 $(RAND_SCOREBOARD_ELF): rand_scoreboard.o $(LIB_OBJS)
 	$(CXX) -mmcu=$(MCU) $^ -o $@
 
-$(BENCHMARK_ELF): benchmark.o $(LIB_OBJS)
+$(BENCHMARK_ELF): benchmark.o $(BENCHMARK_LIB_OBJS)
 	$(CXX) -mmcu=$(MCU) $^ -o $@
 
 $(MAIN_HEX): $(MAIN_ELF)
@@ -107,6 +112,7 @@ monitor:
 
 clean:
 	rm -f main.o scoreboard.o rand_scoreboard.o benchmark.o $(LIB_OBJS) \
+		benchmark_FloatMega328P_Host.o \
 		$(MAIN_ELF) $(MAIN_HEX) \
 		$(SCOREBOARD_ELF) $(SCOREBOARD_HEX) \
 		$(RAND_SCOREBOARD_ELF) $(RAND_SCOREBOARD_HEX) \
