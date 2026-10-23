@@ -1,4 +1,3 @@
-// The entry point of the FloatMega328P host-side library
 #include <stdio.h>
 #include <avr/io.h>
 #include <util/delay.h>
@@ -13,87 +12,160 @@
 #define HS_TO_MCU_PIN PB0
 #define FPGA_IS_READY_PIN PD4
 
+// ~0.75 s worst case at 16 MHz (tight poll loop, no per-iteration delay)
+#define POLL_LIMIT 2000000UL
+
+static inline bool wait_fpga_ready() {
+    uint32_t n = POLL_LIMIT;
+    while (!(PIND & (1 << FPGA_IS_READY_PIN)) && --n) {}
+    return (PIND & (1 << FPGA_IS_READY_PIN));
+}
+
+static inline bool wait_result_ready() {
+    uint32_t n = POLL_LIMIT;
+    while (!(PINB & (1 << HS_TO_MCU_PIN)) && --n) {}
+    return (PINB & (1 << HS_TO_MCU_PIN));
+}
+
+// FPGA samples HS_to_FPGA through a 2-FF sync at 50 MHz, 1 us is plenty
+static inline void pulse_start() {
+    PORTD |= (1 << HS_TO_FPGA_PIN);
+    _delay_us(1);
+    PORTD &= ~(1 << HS_TO_FPGA_PIN);
+}
+
 void FloatMega328P_Host::init() {
     SPI::init();
     UART::init();
     Timer::init();
 
-    //    HS_TO_FPGA as output, initialize LOW (no request)
+    // Hardware SPI clock (SPI mode 0 stays as configured by SPI::init)
+    SPCR &= ~((1 << SPR1) | (1 << SPR0));
+#if FLOATMEGA328P_SPI_MHZ == 8
+    SPSR |= (1 << SPI2X);      // fosc/2 = 8 MHz
+#else
+    SPSR &= ~(1 << SPI2X);     // fosc/4 = 4 MHz
+#endif
+
     DDRD |= (1 << HS_TO_FPGA_PIN);
     PORTD &= ~(1 << HS_TO_FPGA_PIN);
-    
-    // HS_TO_MCU as input, internal pull-up disabled (relies on external pull-down)
-    DDRB &= ~(1 << HS_TO_MCU_PIN);
-    PORTB &= ~(1 << HS_TO_MCU_PIN); // Clear bit to disable pull-up
 
-    // FPGA_IS_READY as input, internal pull-up disabled (relies on external pull-down)
+    DDRB &= ~(1 << HS_TO_MCU_PIN);
+    PORTB &= ~(1 << HS_TO_MCU_PIN);
+
     DDRD &= ~(1 << FPGA_IS_READY_PIN);
-    PORTD &= ~(1 << FPGA_IS_READY_PIN); // Clear bit to disable pull-up
+    PORTD &= ~(1 << FPGA_IS_READY_PIN);
 }
 
-uint64_t FloatMega328P_Host::_execute(uint64_t A, uint64_t B, uint8_t op_code) {
+uint64_t FloatMega328P_Host::_execute(const uint64_t& A, const uint64_t& B, uint8_t op_code) {
     uint64_t result = 0;
+
+#if ENABLE_PROFILING
     last_timing.ready_wait_us = 0;
     last_timing.send_us = 0;
     last_timing.compute_wait_us = 0;
     last_timing.receive_us = 0;
-
-    // Wait for the FPGA to finish initialization before starting a command.
     const uint32_t ready_start_us = Timer::micros();
-    const uint32_t ready_start_ms = Timer::millis();
-    while (!(PIND & (1 << FPGA_IS_READY_PIN)) &&
-           (uint32_t)(Timer::millis() - ready_start_ms) < 1000) {}
-    last_timing.ready_wait_us = Timer::micros() - ready_start_us;
+#endif
 
-    if (!(PIND & (1 << FPGA_IS_READY_PIN))) {
+    const bool ready = wait_fpga_ready();
+
+#if ENABLE_PROFILING
+    last_timing.ready_wait_us = Timer::micros() - ready_start_us;
+#endif
+
+    if (!ready) {
         status = 0xFF;
         return 0;
     }
 
-    // 1st SPI txn, ATmega328P -> FPGA
+#if ENABLE_PROFILING
     const uint32_t send_start_us = Timer::micros();
-    SPI::assert_chip_select();
+#endif
 
+    SPI::assert_chip_select();
     SPI::send_8_bit(op_code);
     SPI::send_64_bit(A);
     SPI::send_64_bit(B);
-
     SPI::deassert_chip_select();
+
+#if ENABLE_PROFILING
     last_timing.send_us = Timer::micros() - send_start_us;
-    // 1st txn ends here
-
-    // Tell the FPGA to start computing. Assert hs_to_fpga for 5us, then deassert.
-    // Hold the request long enough for the FPGA clock-domain synchronizer.
     const uint32_t compute_start_us = Timer::micros();
-    PORTD |= (1 << HS_TO_FPGA_PIN);
-    _delay_us(5);
-    PORTD &= ~(1 << HS_TO_FPGA_PIN);
+#endif
 
-    // Wait for the FPGA to signal that the result is ready. Match the
-    // Arduino host's one-second timeout behavior.
-    const uint32_t start_ms = Timer::millis();
-    while (!(PINB & (1 << HS_TO_MCU_PIN)) &&
-           (uint32_t)(Timer::millis() - start_ms) < 1000) {}
+    pulse_start();
+    const bool done = wait_result_ready();
+
+#if ENABLE_PROFILING
     last_timing.compute_wait_us = Timer::micros() - compute_start_us;
+#endif
 
-    if (!(PINB & (1 << HS_TO_MCU_PIN))) {
+    if (!done) {
         status = 0xFF;
         return 0;
     }
 
-    // 2nd SPI txn, FPGA -> ATmega328P
+#if ENABLE_PROFILING
     const uint32_t receive_start_us = Timer::micros();
+#endif
+
     SPI::assert_chip_select();
-    
     status = SPI::receive_8_bit();
     result = SPI::receive_64_bit();
-
     SPI::deassert_chip_select();
+
+#if ENABLE_PROFILING
     last_timing.receive_us = Timer::micros() - receive_start_us;
-    // 2nd txn ends here
-   
+#endif
+
     return result;
 }
+
+// Batch: N packets in (CS toggled per packet), one start pulse, N results out (CS toggled per result).
+bool FloatMega328P_Host::execute_batch(const uint64_t* A_array, const uint64_t* B_array, const uint8_t* op_array, uint64_t* result_array, uint8_t* status_array, uint16_t batch_size) {
+    if (batch_size == 0) {
+        status = 0xFF;
+        return false;
+    }
+
+    if (!wait_fpga_ready()) {
+        status = 0xFF;
+        return false;
+    }
+
+    // CS toggles per 136-bit packet: FPGA latches each packet on cs_rising
+    for (uint16_t i = 0; i < batch_size; ++i) {
+        SPI::assert_chip_select();
+        SPI::send_8_bit(op_array[i]);
+        SPI::send_64_bit(A_array[i]);
+        SPI::send_64_bit(B_array[i]);
+        SPI::deassert_chip_select();
+    }
+
+    pulse_start();
+
+    if (!wait_result_ready()) {
+        status = 0xFF;
+        return false;
+    }
+
+    // CS toggles per 72-bit result: FPGA pops the output FIFO on cs_falling
+    for (uint16_t i = 0; i < batch_size; ++i) {
+        SPI::assert_chip_select();
+        status_array[i] = SPI::receive_8_bit();
+        result_array[i] = SPI::receive_64_bit();
+        SPI::deassert_chip_select();
+    }
+
+    status = 0;
+    return true;
+}
+
+uint64_t FloatMega328P_Host::add(const uint64_t& A, const uint64_t& B) { return _execute(A, B, 0x00); }
+uint64_t FloatMega328P_Host::sub(const uint64_t& A, const uint64_t& B) { return _execute(A, B, 0x01); }
+uint64_t FloatMega328P_Host::mul(const uint64_t& A, const uint64_t& B) { return _execute(A, B, 0x02); }
+uint64_t FloatMega328P_Host::div(const uint64_t& A, const uint64_t& B) { return _execute(A, B, 0x03); }
 
 void FloatMega328P_Host::print_hex8(uint8_t value) {
     static const char digits[] = "0123456789ABCDEF";
@@ -160,20 +232,4 @@ void FloatMega328P_Host::print_status_byte() const {
         UART::print((status & (1 << bit_index)) ? "1" : "0");
     }
     UART::print("\r\n");
-}
-
-uint64_t FloatMega328P_Host::add(uint64_t A, uint64_t B) {
-    return _execute(A, B, 0x00);
-}
-
-uint64_t FloatMega328P_Host::sub(uint64_t A, uint64_t B) {
-    return _execute(A, B, 0x01);
-}
-
-uint64_t FloatMega328P_Host::mul(uint64_t A, uint64_t B) {
-    return _execute(A, B, 0x02);
-}
-
-uint64_t FloatMega328P_Host::div(uint64_t A, uint64_t B) {
-    return _execute(A, B, 0x03);
 }

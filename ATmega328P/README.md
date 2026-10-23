@@ -371,7 +371,7 @@ The Python program:
 2. Waits for the ATmega328P bootloader reset to finish.
 3. Generates random opcodes and 64-bit operands.
 4. Sends each 17-byte command to the ATmega328P.
-5. Receives the 9-byte result/status response.
+5. Receives the 9-byte `[result][status]` response.
 6. Compares the response with the RTL-compatible Python reference model.
 
 Use `--seed` to reproduce a run. Start with a small count while debugging:

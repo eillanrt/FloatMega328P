@@ -139,7 +139,6 @@ def main():
     args = parse_args()
     if args.count < 1:
         raise ValueError("--count must be at least 1")
-
     seed = args.seed if args.seed is not None else random.SystemRandom().randrange(2**32)
     rng = random.Random(seed)
     passed = 0
@@ -169,6 +168,7 @@ def main():
 
             ser.write(command)
             ser.flush()
+
             actual_result, actual_status = read_response(ser)
 
             if (actual_result, actual_status) == (expected_result, expected_status):
