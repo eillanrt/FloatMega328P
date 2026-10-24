@@ -61,7 +61,7 @@ module FloatMega328P
 
     FIFO_Buffer64 #(
         .DATA_WIDTH(136),
-        .ADDR_WIDTH(5)  // Depth 32 -> max 32 ops per batch
+        .ADDR_WIDTH(6)  // Depth 64 -> max 50 ops per batch
     ) input_fifo (
         .clk        (clk_50mhz),
         .rst_n      (rst_n_sync),
@@ -81,20 +81,20 @@ module FloatMega328P
 
     // --- 4A. FP64 Add/Sub Core (Pipelined - FloPoCo) ---
     logic [63:0] add_res;
-    logic        add_vld, add_unsup, add_ovf, add_unf;
-    logic        add_valid_in;
+    logic        result_add_sub, add_unsup, add_ovf, add_unf;
+    logic        start_add_sub;
 
     FPAdd_64 #(
         .W_EXP(11), .W_FRAC(52), .LATENCY(14)
     ) fpu_add_sub (
         .i_clk         (clk_50mhz),
         .i_rst_n       (rst_n_sync),
-        .i_valid       (add_valid_in),
-        .i_operandX    (current_packet[127:64]), // FIXED: Operand A
-        .i_operandY    (current_packet[63:0]),   // FIXED: Operand B
+        .i_valid       (start_add_sub),
+        .i_operandX    (current_packet[63:0]),
+        .i_operandY    (current_packet[127:64]),
         .i_opc_sub     (opcode[0]), // 0 = ADD, 1 = SUB
         .o_result      (add_res),
-        .o_valid       (add_vld),
+        .o_valid       (result_add_sub),
         .o_unsupported (add_unsup),
         .o_overflow    (add_ovf),
         .o_underflow   (add_unf)
@@ -102,8 +102,8 @@ module FloatMega328P
 
     // --- 4B. FP64 Mul/Div Core (Iterative Shared Datapath) ---
     logic [63:0] md_res;
-    logic        md_vld, md_unsup, md_ovf, md_unf, md_dbz, md_rdy;
-    logic        md_valid_in;
+    logic        result_mul_div, md_unsup, md_ovf, md_unf, md_dbz, md_rdy;
+    logic        start_mul_div;
     logic        md_core_rst_n;   // Mul/Div core reset (watchdog can reset the core alone)
 
     FP64_MulDiv #(
@@ -111,12 +111,12 @@ module FloatMega328P
     ) fpu_mul_div (
         .i_clk         (clk_50mhz),
         .i_rst_n       (md_core_rst_n),
-        .i_valid       (md_valid_in),
-        .i_operandX    (current_packet[127:64]), // FIXED: Operand A
-        .i_operandY    (current_packet[63:0]),   // FIXED: Operand B
+        .i_valid       (start_mul_div),
+        .i_operandX    (current_packet[63:0]),
+        .i_operandY    (current_packet[127:64]),
         .i_opcode      (opcode), // 10 = MUL, 11 = DIV
         .o_result      (md_res),
-        .o_valid       (md_vld),
+        .o_valid       (result_mul_div),
         .o_unsupported (md_unsup),
         .o_overflow    (md_ovf),
         .o_underflow   (md_unf),
@@ -141,8 +141,8 @@ module FloatMega328P
     logic [2:0] rec_cnt;
     logic       wd_busy, wd_abort;
 
-    assign wd_busy  = (state == DECODE) || (state == EXEC_ADD) || (state == EXEC_MD);
-    assign wd_abort = wd_busy && (wd_cnt == WD_LIMIT) && !md_vld;
+    assign wd_busy  = (state == DECODE) || (state == EXEC_MD);
+    assign wd_abort = wd_busy && (wd_cnt == WD_LIMIT) && !result_mul_div;
 
     always_ff @(posedge clk_50mhz or negedge rst_n_sync) begin
         if (!rst_n_sync)             wd_cnt <= '0;
@@ -159,8 +159,8 @@ module FloatMega328P
     end
 
     // --- 5.1. Decode the Opcode ---
-    logic is_add_sub;
-    logic is_mul_div;
+    logic is_add_sub;   //opcode to decode add/sub
+    logic is_mul_div;   //opcode to decode mul/div
 
     assign is_add_sub = (opcode[1] == 1'b0);
     assign is_mul_div = (opcode[1] == 1'b1);
@@ -169,18 +169,18 @@ module FloatMega328P
     // Holds the MCU's execute pulse until the FSM can act on it, so a pulse
     // that arrives while the FIFO is still filling or the FSM is busy is not lost.
     logic start_pending;
-    wire  start_go = start_pending && (state == IDLE) && !in_fifo_empty;
+    wire  start_fpu = start_pending && (state == IDLE) && !in_fifo_empty;
 
     always_ff @(posedge clk_50mhz or negedge rst_n_sync) begin
         if (!rst_n_sync)             start_pending <= 1'b0;
-        else if (start_go)           start_pending <= 1'b0;
+        else if (start_fpu)          start_pending <= 1'b0;
         else if (hs_to_fpga_pulse)   start_pending <= 1'b1;
     end
 
     // --- 5.3. State Machine Triggers ---
-    assign in_fifo_rd_en = (state == FETCH)  && !in_fifo_empty;
-    assign add_valid_in  = (state == DECODE) && is_add_sub;
-    assign md_valid_in   = (state == DECODE) && is_mul_div && md_rdy;
+    assign in_fifo_rd_en = (state == FETCH)  && !in_fifo_empty;        //reads the transaction from input fifo
+    assign start_add_sub = (state == DECODE) && is_add_sub;            //input is either add or sub 
+    assign start_mul_div = (state == DECODE) && is_mul_div && md_rdy;  //input is either mul or div
 
     always_ff @(posedge clk_50mhz or negedge rst_n_sync) begin
         if (!rst_n_sync) begin
@@ -196,7 +196,7 @@ module FloatMega328P
                 rec_cnt <= '0;
             end else case (state)
                 IDLE: begin
-                    if (start_go) state <= FETCH;
+                    if (start_fpu) state <= FETCH;
                 end
 
                 FETCH: begin
@@ -217,7 +217,7 @@ module FloatMega328P
                 end
 
                 EXEC_ADD: begin
-                    if (add_vld) begin
+                    if (result_add_sub) begin
                         if (!in_fifo_empty) begin
                             state <= FETCH;
                         end else begin
@@ -228,7 +228,7 @@ module FloatMega328P
                 end
 
                 EXEC_MD: begin
-                    if (md_vld) begin
+                    if (result_mul_div) begin
                         if (!in_fifo_empty) begin
                             state <= FETCH;
                         end else begin
@@ -255,19 +255,19 @@ module FloatMega328P
         end
     end
 
-     // --- 6. Result Multiplexer & Latch ---
+    // --- 6. Result Multiplexer ---
     logic [63:0] final_res;
     logic        final_vld, final_unsup, final_ovf, final_unf, final_dbz;
 
-    assign final_vld   = add_vld | md_vld;
-    assign final_unsup = add_vld ? add_unsup : (md_unsup | md_dbz);  // dbz -> 0000_1100
-    assign final_ovf   = add_vld ? add_ovf   : md_ovf;
-    assign final_unf   = add_vld ? add_unf   : md_unf;
-    assign final_dbz   = add_vld ? 1'b0      : md_dbz;
+    assign final_vld   = result_add_sub | result_mul_div;
+    assign final_unsup = result_add_sub ? add_unsup : md_unsup;
+    assign final_ovf   = result_add_sub ? add_ovf   : md_ovf;
+    assign final_unf   = result_add_sub ? add_unf   : md_unf;
+    assign final_dbz   = result_add_sub ? 1'b0      : md_dbz;
 
     assign final_res   = (final_unsup | final_unf) ? 64'd0 :
-                         (add_vld ? add_res : md_res);
-								 
+                         (result_add_sub ? add_res : md_res);
+
     // --- 7. Output FIFO (72-bit) ---
     logic         out_fifo_empty, out_fifo_full;
     logic         out_fifo_rd_en;
@@ -278,7 +278,7 @@ module FloatMega328P
 
     FIFO_Buffer64 #(
         .DATA_WIDTH(72),
-        .ADDR_WIDTH(5) // Depth 32: matches input FIFO so a full batch can never overflow
+        .ADDR_WIDTH(6) // Depth 64: matches input FIFO so a full batch can never overflow
     ) output_fifo (
         .clk        (clk_50mhz),
         .rst_n      (rst_n_sync),

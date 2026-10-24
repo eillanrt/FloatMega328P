@@ -119,8 +119,8 @@ is `COM3`; pass `--port` for the port used by the board:
 python verification/rand_scoreboard.py --port COM3 --count 1000 --seed 12345
 ```
 
-The Python process generates each transaction, sends the 17-byte command
-`[opcode][operand A][operand B]`, receives the 9-byte response
-`[result][status]`, and compares it with its reduced binary64 reference model.
-Use `--seed` to reproduce a failing run. `--no-unsupported` restricts random
-operands to finite, non-special values.
+The Python process sends each 17-byte command (`[opcode][operand A][operand B]`)
+and receives a 9-byte response (`[result][status]`). It compares each response
+with its reduced binary64 reference model. Use `--seed` to reproduce a failing
+run and `--no-unsupported` to restrict random operands to finite, non-special
+values.

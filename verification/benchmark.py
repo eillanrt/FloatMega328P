@@ -19,7 +19,8 @@ def main():
         return 1
 
     measurements = {}
-    operations = ("ADD", "MUL", "DIV")
+    results = {}
+    operations = ("ADD", "SUB", "MUL", "DIV")
     phases = ("READY", "SEND", "WAIT", "RECEIVE")
     iterations = None
     precision = "unknown"
@@ -31,12 +32,12 @@ def main():
                 if not line:
                     continue
                 match = re.match(
-                    r"^(NATIVE|OFFLOAD)_(ADD|MUL|DIV)_US:\s*(\d+)\s+us$", line
+                    r"^(NATIVE|OFFLOAD)_(ADD|SUB|MUL|DIV)_US:\s*(\d+)\s+us$", line
                 )
                 if match:
                     measurements[(match.group(1), match.group(2))] = int(match.group(3))
                 phase_match = re.match(
-                    r"^(ADD|MUL|DIV)_(READY|SEND|WAIT|RECEIVE)_US:\s*(\d+)\s+us$",
+                    r"^(ADD|SUB|MUL|DIV)_(READY|SEND|WAIT|RECEIVE)_US:\s*(\d+)\s+us$",
                     line,
                 )
                 if phase_match:
@@ -49,6 +50,18 @@ def main():
                 precision_match = re.match(r"^PRECISION:\s*(.+)$", line)
                 if precision_match:
                     precision = precision_match.group(1)
+                result_match = re.match(
+                    r"^(NATIVE|OFFLOAD)_RESULTS:\s*"
+                    r"(0x[0-9A-Fa-f]{16}),\s*"
+                    r"(0x[0-9A-Fa-f]{16}),\s*"
+                    r"(0x[0-9A-Fa-f]{16}),\s*"
+                    r"(0x[0-9A-Fa-f]{16})$",
+                    line,
+                )
+                if result_match:
+                    results[result_match.group(1)] = tuple(
+                        int(result_match.group(index), 16) for index in range(2, 6)
+                    )
                 if line == "BENCHMARK_END":
                     break
     except serial.SerialException as error:
@@ -63,7 +76,7 @@ def main():
     print("Configuration")
     print(f"  Precision:  {precision}")
     print(f"  Iterations: {iterations}")
-    print("\nEnd-to-end average per operation")
+    print("\nMedian end-to-end time per operation")
     print("  Operation       Native       Offloaded       Result")
     print("  ------------------------------------------------------")
     timing_rows = []
@@ -79,34 +92,71 @@ def main():
         native_per_operation = native_us / iterations
         offload_per_operation = offload_us / iterations
         if native_us:
-            comparison = f"{offload_us / native_us:.1f}x slower"
+            if offload_us < native_us:
+                percent_faster = (native_us - offload_us) * 100 / native_us
+                comparison = (
+                    f"{native_us / offload_us:.1f}x faster "
+                    f"({percent_faster:.0f}% faster)"
+                )
+            elif offload_us > native_us:
+                percent_slower = (offload_us - native_us) * 100 / native_us
+                comparison = (
+                    f"{offload_us / native_us:.1f}x slower "
+                    f"({percent_slower:.0f}% slower)"
+                )
+            else:
+                comparison = "same speed"
         else:
             comparison = "below 4 us resolution"
         timing_rows.append(
             (operation, native_per_operation, offload_per_operation, comparison)
         )
-        for phase in phases:
-            phase_key = (operation, phase)
-            if phase_key not in measurements:
-                print(f"Missing {phase} timing for {operation}.", file=sys.stderr)
-                return 1
     for operation, native_per_operation, offload_per_operation, comparison in timing_rows:
         print(
             f"  {operation:<14} {native_per_operation:>8.3f} us "
             f"{offload_per_operation:>11.3f} us   {comparison}"
         )
 
-    print("\nOffload phase breakdown per operation")
-    print("  Operation       Ready     SPI send   FPGA wait   SPI receive")
-    print("  ------------------------------------------------------------")
-    for operation in operations:
+    if "NATIVE" not in results or "OFFLOAD" not in results:
+        print("Missing native or offloaded results.", file=sys.stderr)
+        return 1
+
+    print("\nResult comparison")
+    print("  Operation       Native result        Offloaded result     Match")
+    print("  ---------------------------------------------------------------")
+    for index, operation in enumerate(operations):
+        native_result = results["NATIVE"][index]
+        offloaded_result = results["OFFLOAD"][index]
+        match = native_result == offloaded_result
         print(
-            f"  {operation:<14} "
-            f"{measurements[(operation, 'READY')]:>5} us   "
-            f"{measurements[(operation, 'SEND')]:>7} us   "
-            f"{measurements[(operation, 'WAIT')]:>8} us   "
-            f"{measurements[(operation, 'RECEIVE')]:>10} us"
+            f"  {operation:<14} 0x{native_result:016X}   "
+            f"0x{offloaded_result:016X}   {'PASS' if match else 'FAIL'}"
         )
+
+    phase_measurements_available = all(
+        (operation, phase) in measurements
+        for operation in operations
+        for phase in phases
+    )
+    if phase_measurements_available:
+        print("\nOffload phase breakdown per operation")
+        print("  Operation       Ready     SPI send   FPGA wait   SPI receive")
+        print("  ------------------------------------------------------------")
+        for operation in operations:
+            print(
+                f"  {operation:<14} "
+                f"{measurements[(operation, 'READY')]:>5} us   "
+                f"{measurements[(operation, 'SEND')]:>7} us   "
+                f"{measurements[(operation, 'WAIT')]:>8} us   "
+                f"{measurements[(operation, 'RECEIVE')]:>10} us"
+            )
+    else:
+        print("\nOffload phase breakdown: not collected in latency mode")
+
+    if results["NATIVE"] != results["OFFLOAD"]:
+        print("Native and offloaded results do not match.", file=sys.stderr)
+        return 1
+
     return 0
 
 if __name__ == "__main__":

@@ -27,6 +27,30 @@ def is_unsupported(value):
     return ((value >> 52) & 0x7FF) == 0x7FF
 
 
+def is_bin_unsupported(value):
+    exponent = (value >> 52) & 0x7FF
+    fraction = value & ((1 << 52) - 1)
+    return exponent == 0x7FF or (exponent == 0 and fraction != 0)
+
+
+def is_zero(value):
+    return (value & ((1 << 63) - 1)) == 0
+
+
+def bin_for_transaction(operand_a, operand_b, op_code):
+    unsupported_a = is_bin_unsupported(operand_a)
+    unsupported_b = is_bin_unsupported(operand_b)
+    if unsupported_a and unsupported_b:
+        return 4
+    if unsupported_a:
+        return 2
+    if unsupported_b:
+        return 3
+    if op_code == 3 and is_zero(operand_b):
+        return 5
+    return 1
+
+
 def expected_response(operand_a, operand_b, op_code):
     if is_unsupported(operand_a) or is_unsupported(operand_b):
         return 0, 0x04
@@ -115,11 +139,12 @@ def main():
     args = parse_args()
     if args.count < 1:
         raise ValueError("--count must be at least 1")
-
     seed = args.seed if args.seed is not None else random.SystemRandom().randrange(2**32)
     rng = random.Random(seed)
     passed = 0
     failed = 0
+    failed_tests = []
+    bin_counts = [0] * 6
 
     print(f"Transactions: {args.count}")
     print(f"Seed: {seed}")
@@ -133,6 +158,7 @@ def main():
             op_code = rng.choice(OPERATIONS)
             operand_a = random_operand(rng, not args.no_unsupported)
             operand_b = random_operand(rng, not args.no_unsupported)
+            bin_counts[bin_for_transaction(operand_a, operand_b, op_code)] += 1
             expected_result, expected_status = expected_response(
                 operand_a, operand_b, op_code
             )
@@ -142,6 +168,7 @@ def main():
 
             ser.write(command)
             ser.flush()
+
             actual_result, actual_status = read_response(ser)
 
             if (actual_result, actual_status) == (expected_result, expected_status):
@@ -150,6 +177,18 @@ def main():
             else:
                 failed += 1
                 outcome = "FAIL"
+                failed_tests.append(
+                    (
+                        index,
+                        op_code,
+                        operand_a,
+                        operand_b,
+                        actual_result,
+                        actual_status,
+                        expected_result,
+                        expected_status,
+                    )
+                )
 
             print(
                 f"[{index:04d}] {OPERATION_NAMES[op_code]} "
@@ -159,6 +198,7 @@ def main():
                 f"{outcome}"
             )
 
+    print("\n\n=== FloatMega328P Randomized Scoreboard ===")
     if failed == 0:
         print(r"""
  _____ _____ ____ _____   ____   _    ____ ____
@@ -180,6 +220,30 @@ def main():
     print(f"Total: {passed + failed}")
     print(f"Passed: {passed}")
     print(f"Failed: {failed}")
+    if failed_tests:
+        print("Failed Tests")
+        for (
+            index,
+            op_code,
+            operand_a,
+            operand_b,
+            actual_result,
+            actual_status,
+            expected_result,
+            expected_status,
+        ) in failed_tests:
+            print(
+                f"[{index:04d}] {OPERATION_NAMES[op_code]} "
+                f"A=0x{operand_a:016X} B=0x{operand_b:016X} "
+                f"RESULT=0x{actual_result:016X}/0x{actual_status:02X} "
+                f"EXPECTED=0x{expected_result:016X}/0x{expected_status:02X}"
+            )
+    print("\nBin Summary")
+    print(f"Bin 1: (normal operands): {bin_counts[1]}")
+    print(f"Bin 2: (operand A unsupported): {bin_counts[2]}")
+    print(f"Bin 3: (operand B unsupported): {bin_counts[3]}")
+    print(f"Bin 4: (both operands unsupported): {bin_counts[4]}")
+    print(f"Bin 5: (division by zero): {bin_counts[5]}")
     raise SystemExit(1 if failed else 0)
 
 

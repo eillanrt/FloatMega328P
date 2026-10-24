@@ -19,6 +19,7 @@ AVRDUDE = avrdude
 INCLUDES = -I. -Ilib -Ilib/SPI -Ilib/UART -Ilib/Timer
 PYTHON = python
 BENCHMARK_SCRIPT = ../verification/benchmark.py
+STRESS_TEST_SCRIPT = ../verification/stress_test.py
 
 CXXFLAGS = -mmcu=$(MCU) -DF_CPU=$(F_CPU) -Os -Wall -Wextra $(INCLUDES)
 
@@ -30,6 +31,8 @@ LIB_SRCS = lib/FloatMega328P_Host.cpp \
 		   lib/Timer/Timer.cpp
 
 LIB_OBJS = $(LIB_SRCS:.cpp=.o)
+BENCHMARK_LIB_OBJS = benchmark_FloatMega328P_Host.o \
+                     $(filter-out lib/FloatMega328P_Host.o,$(LIB_OBJS))
 MAIN_ELF = main.elf
 MAIN_HEX = main.hex
 SCOREBOARD_ELF = scoreboard.elf
@@ -38,10 +41,12 @@ RAND_SCOREBOARD_ELF = rand_scoreboard.elf
 RAND_SCOREBOARD_HEX = rand_scoreboard.hex
 BENCHMARK_ELF = benchmark.elf
 BENCHMARK_HEX = benchmark.hex
+STRESS_TEST_ELF = stress_test.elf
+STRESS_TEST_HEX = stress_test.hex
 
 .PHONY: all compile-main compile-scoreboard compile-rand-scoreboard \
-	compile-benchmark run-main run-scoreboard run-rand-scoreboard \
-	run-benchmark monitor clean
+	compile-benchmark compile-stress-test run-main run-scoreboard \
+	run-rand-scoreboard run-benchmark run-stress-test monitor clean
 
 # Build the simple library-usage example by default.
 all: compile-main
@@ -58,6 +63,9 @@ compile-rand-scoreboard: $(RAND_SCOREBOARD_HEX)
 compile-benchmark: $(BENCHMARK_HEX)
 	$(SIZE) $(BENCHMARK_ELF)
 
+compile-stress-test: $(STRESS_TEST_HEX)
+	$(SIZE) $(STRESS_TEST_ELF)
+
 # On an embedded board, "run" means flash the selected application.
 run-main: $(MAIN_HEX)
 	$(AVRDUDE) -c $(PROGRAMMER) -p m328p -P $(PORT) -b $(BAUD) -D -U flash:w:$(MAIN_HEX):i
@@ -72,10 +80,18 @@ run-benchmark: $(BENCHMARK_HEX)
 	$(AVRDUDE) -c $(PROGRAMMER) -p m328p -P $(PORT) -b $(BAUD) -D -U flash:w:$(BENCHMARK_HEX):i
 	$(PYTHON) $(BENCHMARK_SCRIPT) --port $(PORT) --baud $(MONITOR_BAUD)
 
+run-stress-test: $(STRESS_TEST_HEX)
+	$(AVRDUDE) -c $(PROGRAMMER) -p m328p -P $(PORT) -b $(BAUD) -D -U flash:w:$(STRESS_TEST_HEX):i
+	$(PYTHON) $(STRESS_TEST_SCRIPT) --port $(PORT) --baud $(MONITOR_BAUD)
+
 %.o: %.cpp
 	$(CXX) $(CXXFLAGS) -c $< -o $@
 
 benchmark.o: CXXFLAGS += -mdouble=64
+stress_test.o: CXXFLAGS += -mdouble=64
+
+benchmark_FloatMega328P_Host.o: lib/FloatMega328P_Host.cpp
+	$(CXX) $(CXXFLAGS) -mdouble=64 -DENABLE_PROFILING=0 -c $< -o $@
 
 $(MAIN_ELF): main.o $(LIB_OBJS)
 	$(CXX) -mmcu=$(MCU) $^ -o $@
@@ -86,7 +102,10 @@ $(SCOREBOARD_ELF): scoreboard.o $(LIB_OBJS)
 $(RAND_SCOREBOARD_ELF): rand_scoreboard.o $(LIB_OBJS)
 	$(CXX) -mmcu=$(MCU) $^ -o $@
 
-$(BENCHMARK_ELF): benchmark.o $(LIB_OBJS)
+$(BENCHMARK_ELF): benchmark.o $(BENCHMARK_LIB_OBJS)
+	$(CXX) -mmcu=$(MCU) $^ -o $@
+
+$(STRESS_TEST_ELF): stress_test.o $(BENCHMARK_LIB_OBJS)
 	$(CXX) -mmcu=$(MCU) $^ -o $@
 
 $(MAIN_HEX): $(MAIN_ELF)
@@ -101,13 +120,18 @@ $(RAND_SCOREBOARD_HEX): $(RAND_SCOREBOARD_ELF)
 $(BENCHMARK_HEX): $(BENCHMARK_ELF)
 	$(OBJCOPY) -O ihex -R .eeprom $< $@
 
+$(STRESS_TEST_HEX): $(STRESS_TEST_ELF)
+	$(OBJCOPY) -O ihex -R .eeprom $< $@
+
 # Read serial output using Python's built-in serial monitor
 monitor:
 	python -m serial.tools.miniterm $(PORT) $(MONITOR_BAUD)
 
 clean:
 	rm -f main.o scoreboard.o rand_scoreboard.o benchmark.o $(LIB_OBJS) \
+		benchmark_FloatMega328P_Host.o \
 		$(MAIN_ELF) $(MAIN_HEX) \
 		$(SCOREBOARD_ELF) $(SCOREBOARD_HEX) \
 		$(RAND_SCOREBOARD_ELF) $(RAND_SCOREBOARD_HEX) \
-		$(BENCHMARK_ELF) $(BENCHMARK_HEX)
+		$(BENCHMARK_ELF) $(BENCHMARK_HEX) \
+		stress_test.o $(STRESS_TEST_ELF) $(STRESS_TEST_HEX)

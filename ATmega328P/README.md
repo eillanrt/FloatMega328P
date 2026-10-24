@@ -262,8 +262,7 @@ The host uses these ATmega328P pins:
 The host expects external pull-down resistors on `HS_TO_MCU` and
 `FPGA_IS_READY`. The host disables its internal pull-ups on these pins.
 
-SPI uses mode 0, MSB-first, at approximately 1 MHz when the AVR clock is
-16 MHz.
+SPI uses mode 0, MSB-first, at 8 MHz when the AVR clock is 16 MHz.
 
 ## How an Operation Works
 
@@ -372,7 +371,7 @@ The Python program:
 2. Waits for the ATmega328P bootloader reset to finish.
 3. Generates random opcodes and 64-bit operands.
 4. Sends each 17-byte command to the ATmega328P.
-5. Receives the 9-byte result/status response.
+5. Receives the 9-byte `[result][status]` response.
 6. Compares the response with the RTL-compatible Python reference model.
 
 Use `--seed` to reproduce a run. Start with a small count while debugging:
