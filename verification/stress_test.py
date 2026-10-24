@@ -26,12 +26,35 @@ def main():
     iterations = None
     precision = "unknown"
     deadline = time.monotonic() + args.timeout
+    progress_interval = 5.0
+    last_progress = time.monotonic()
+    received_lines = 0
+    benchmark_complete = False
     try:
         with serial.Serial(args.port, args.baud, timeout=0.5) as connection:
+            print(
+                f"[progress] Connected to {args.port} at {args.baud} baud.",
+                flush=True,
+            )
+            print(
+                f"[progress] Waiting for benchmark output (timeout: {args.timeout:g}s)...",
+                flush=True,
+            )
             while time.monotonic() < deadline:
                 line = connection.readline().decode("ascii", errors="replace").strip()
                 if not line:
+                    now = time.monotonic()
+                    if now - last_progress >= progress_interval:
+                        elapsed = args.timeout - max(0.0, deadline - now)
+                        print(
+                            f"[progress] Still waiting for the device... "
+                            f"{elapsed:.0f}s elapsed.",
+                            flush=True,
+                        )
+                        last_progress = now
                     continue
+                received_lines += 1
+                print(f"[device] {line}", flush=True)
                 match = re.match(
                     r"^(NATIVE|OFFLOAD)_(ADD|SUB|MUL|DIV)_US:\s*(\d+)\s+us$", line
                 )
@@ -67,10 +90,25 @@ def main():
                         int(result_match.group(index), 16) for index in range(2, 6)
                     )
                 if line == "BENCHMARK_END":
+                    benchmark_complete = True
                     break
     except serial.SerialException as error:
         print(f"Serial error: {error}", file=sys.stderr)
         return 1
+
+    if not benchmark_complete:
+        elapsed = args.timeout
+        print(
+            f"[progress] Timed out after {elapsed:g}s without receiving BENCHMARK_END "
+            f"({received_lines} device lines received).",
+            file=sys.stderr,
+            flush=True,
+        )
+    else:
+        print(
+            f"[progress] Benchmark complete ({received_lines} device lines received).",
+            flush=True,
+        )
 
     if iterations is None or iterations == 0:
         print("Benchmark output did not include a valid iteration count.", file=sys.stderr)
