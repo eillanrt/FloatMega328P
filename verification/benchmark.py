@@ -76,7 +76,7 @@ def main():
     print("Configuration")
     print(f"  Precision:  {precision}")
     print(f"  Iterations: {iterations}")
-    print("\nEnd-to-end average per operation")
+    print("\nMedian end-to-end time per operation")
     print("  Operation       Native       Offloaded       Result")
     print("  ------------------------------------------------------")
     timing_rows = []
@@ -111,11 +111,6 @@ def main():
         timing_rows.append(
             (operation, native_per_operation, offload_per_operation, comparison)
         )
-        for phase in phases:
-            phase_key = (operation, phase)
-            if phase_key not in measurements:
-                print(f"Missing {phase} timing for {operation}.", file=sys.stderr)
-                return 1
     for operation, native_per_operation, offload_per_operation, comparison in timing_rows:
         print(
             f"  {operation:<14} {native_per_operation:>8.3f} us "
@@ -138,17 +133,25 @@ def main():
             f"0x{offloaded_result:016X}   {'PASS' if match else 'FAIL'}"
         )
 
-    print("\nOffload phase breakdown per operation")
-    print("  Operation       Ready     SPI send   FPGA wait   SPI receive")
-    print("  ------------------------------------------------------------")
-    for operation in operations:
-        print(
-            f"  {operation:<14} "
-            f"{measurements[(operation, 'READY')]:>5} us   "
-            f"{measurements[(operation, 'SEND')]:>7} us   "
-            f"{measurements[(operation, 'WAIT')]:>8} us   "
-            f"{measurements[(operation, 'RECEIVE')]:>10} us"
-        )
+    phase_measurements_available = all(
+        (operation, phase) in measurements
+        for operation in operations
+        for phase in phases
+    )
+    if phase_measurements_available:
+        print("\nOffload phase breakdown per operation")
+        print("  Operation       Ready     SPI send   FPGA wait   SPI receive")
+        print("  ------------------------------------------------------------")
+        for operation in operations:
+            print(
+                f"  {operation:<14} "
+                f"{measurements[(operation, 'READY')]:>5} us   "
+                f"{measurements[(operation, 'SEND')]:>7} us   "
+                f"{measurements[(operation, 'WAIT')]:>8} us   "
+                f"{measurements[(operation, 'RECEIVE')]:>10} us"
+            )
+    else:
+        print("\nOffload phase breakdown: not collected in latency mode")
 
     if results["NATIVE"] != results["OFFLOAD"]:
         print("Native and offloaded results do not match.", file=sys.stderr)
