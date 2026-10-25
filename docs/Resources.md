@@ -48,7 +48,7 @@ preferred over auto-sensing level translators for the clocked SPI signals.
 
 ## Reset circuit
 
-- [Nexperia BAT54C product page](https://www.nexperia.com/product/BAT54C.html)
+- [Nexperia BAT54C product page](https://www.nexperia.com/product/BAT54C)
   - reference for the BAT54C dual Schottky diode in an SOT23 surface-mount
   package. In this project, the BAT54C is part of the reset mechanism shared by
   the FPGA and the Arduino Nano's ATmega328P.
