@@ -47,12 +47,15 @@ void FloatMega328P_Host::init() {
     SPSR &= ~(1 << SPI2X);     // fosc/4 = 4 MHz
 #endif
 
+    // Set HS_to_FPGA as output, set to LOW by default
     DDRD |= (1 << HS_TO_FPGA_PIN);
     PORTD &= ~(1 << HS_TO_FPGA_PIN);
 
+    // Set HS_to_MCU as input, pull-down by default
     DDRB &= ~(1 << HS_TO_MCU_PIN);
     PORTB &= ~(1 << HS_TO_MCU_PIN);
 
+    // Set FPGA_IS_READY as input, pull-down by default
     DDRD &= ~(1 << FPGA_IS_READY_PIN);
     PORTD &= ~(1 << FPGA_IS_READY_PIN);
 }

@@ -105,6 +105,14 @@ The Arduino initializes its SPI and GPIO hardware, leaves chip select
 inactive, and waits for the ready signal before sending a command. This works
 whether the Arduino starts before or after the FPGA.
 
+> **Important: Do not press the reset button while a Python verification
+> program is running.** Resetting the shared system interrupts the current
+> UART/SPI transaction, clears the FPGA state and FIFOs, and restarts the
+> Arduino. The Python program is not reset with the hardware, so it can remain
+> out of sync and report incomplete responses, timeouts, or misleading
+> verification failures. Stop the Python program, release the button, wait for
+> both devices to finish starting, and then restart the verification run.
+
 If an incomplete SPI frame is abandoned by raising chip select early, the
 frame is not accepted. The prototype does not attempt sophisticated recovery
 from this host synchronization error. The supported recovery action is to use
@@ -239,6 +247,110 @@ waiting forever; the watchdog returns a zero result with status `0x80`.
 The RTL can process a batch of packets through its input and output FIFOs.
 That capability is useful for hardware verification, but the current Arduino
 library still follows the simpler one-command/one-result sequence.
+
+### 8.1 Clock domains and CDC
+
+The FPGA design contains two relevant clock domains:
+
+- the SPI slave interface is driven by the external SPI clock (`SCLK`); and
+- the FPU control and arithmetic datapath are driven by the FPGA system clock.
+
+These clocks are asynchronous to one another. SPI-side packet capture and
+result shifting must therefore cross a clock-domain boundary through
+dual-clock (asynchronous) FIFOs rather than ordinary single-clock registers.
+The FPU datapath itself remains in one system-clock domain and does not require
+internal CDC logic.
+
+The handshake signals also cross between devices. The command-start request is
+synchronized into the FPGA clock domain. FPGA-to-Arduino readiness signals are
+held as levels long enough for the ATmega328P to poll them; a one-clock done
+pulse must not be used as the only indication of a completed result.
+
+### 8.2 FIFO buffering
+
+The design uses two small on-chip queues, nominally approximately eight entries
+each:
+
+1. an input FIFO stores complete command packets received from the SPI side;
+2. an output FIFO stores status-plus-result frames waiting to be read by SPI.
+
+The queues decouple SPI transfer timing from FPU execution timing. They also
+allow the RTL to support batch testing, where several command packets are
+submitted before the corresponding result frames are read. FIFO memory is kept
+on chip; external memory is not required.
+
+Reset clears the FIFO control state and discards all queued packets and
+results. Consequently, a reset during a transaction cannot preserve or resume
+that transaction.
+
+### 8.3 Floating-point datapaths and pipeline depth
+
+The add/subtract path is implemented with the FloPoCo
+`FPAdd_11_52_Freq300_uid2` core and is designed as a six-cycle pipeline.
+The multiply path uses `FPMult_11_52_uid2_Freq765_uid3` and is designed as an
+eight-cycle pipeline. These pipeline depths are implementation details and
+must not be confused with the complete SPI round-trip latency.
+
+Division reuses the shared multiply datapath through Newton-Raphson iteration
+instead of instantiating a separate full divider. The current implementation
+uses:
+
+- four iterations;
+- a UQ4.60 fixed-point reciprocal representation;
+- a minimax linear seed with `C0` approximately equal to `1.457`; and
+- no special-case branching inside the iterative core datapath.
+
+Unsupported operands, divide-by-zero handling, underflow, and overflow are
+resolved according to the externally visible rules in
+[Section 6](#6-arithmetic-behavior). The watchdog in the multiply/divide
+control path aborts an operation that does not complete within its allowed
+window and returns a zero result with status `0x80`.
+
+FloPoCo frequency targets are intentionally over-targeted in the generated
+cores. With the `DummyFPGA` target model, low or realistic frequency targets
+can produce zero-cycle combinational cores. The higher generator targets are
+used to force the required registered pipeline structure; final timing must
+still be checked using the actual FPGA synthesis and timing tools.
+
+### 8.4 Throughput and latency measurements
+
+Measurements must distinguish:
+
+- **FPU compute latency:** time from the FPGA accepting a command until its
+  arithmetic result is available; and
+- **end-to-end transaction latency:** command transfer, handshake waits,
+  computation, and result transfer.
+
+These values must not be combined when reporting datapath performance. SPI
+bandwidth can dominate system throughput even when the FPU is substantially
+faster. For example, at a 1 MHz SPI clock, the packet and response framing
+places a practical upper bound of roughly 5,200 sequential operations per
+second, independent of the internal arithmetic pipeline speed.
+
+Verification should measure sequential and batch modes separately. Both modes
+use the same hardware; only the host submission pattern changes:
+
+- **sequential mode:** send one command, wait for its result, then send the
+  next command;
+- **batch mode:** submit several commands through the input FIFO, then read
+  result frames as they become available.
+
+### 8.5 Reset implementation
+
+The shared active-low reset button is pulled up during normal operation. The
+FPGA reset controller synchronizes the button input, debounces it, stretches
+the asserted reset interval, and registers the internal reset output. Reset
+assertion initializes the FPGA control logic and clears both FIFOs.
+
+The BAT54C diode network participates in the shared reset mechanism for the
+FPGA and Arduino Nano. The system can operate without that component, but the
+hardware reset function is unavailable.
+
+**Do not press the reset button while a Python verification program is
+running.** The hardware resets while the Python process continues, so active
+UART/SPI transactions are lost and the host-side test can become
+desynchronized. Stop the Python program and restart the complete verification
+run after both devices have initialized.
 
 ## 9. Examples
 

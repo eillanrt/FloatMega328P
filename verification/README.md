@@ -102,6 +102,39 @@ Add new test cases to the `test_cases[]` array in [ATmega328P/main.cpp](../ATmeg
 - **No NaN propagation**: Edge cases are handled with documented fallbacks
 - **Sequential testing**: Tests run one at a time with UART output delays
 
+## Kalman Filter Stress Benchmark
+
+The Kalman benchmark combines the arithmetic operations into a reproducible
+two-state constant-velocity filter. The firmware runs a native binary64
+baseline and the same state transition through the FPGA batch interface for
+256 measurements. It emits every state as six raw IEEE-754 binary64 words.
+`kalman.py` recomputes the reference model, checks native and offloaded states
+bit-for-bit, and reports maximum ULP distance and cumulative absolute error.
+
+Build and run it with:
+
+```bash
+cd ATmega328P
+make run-kalman PORT=COM9
+```
+
+Exact bit mismatches and ULP distances are always reported. The validator
+allows small, bounded cross-platform rounding differences between the AVR
+floating-point library, FPGA arithmetic, and desktop Python reference; it
+fails when the run is incomplete or the maximum divergence exceeds 2048 ULP.
+
+The Kalman firmware explicitly flushes binary64 subnormal values to signed
+zero on the software path and before and after FPGA operations. This workload
+stays in the normal binary64 range, so FTZ does not change its expected
+values. The benchmark uses a hybrid execution path: independent prediction and
+covariance multiplications use small batches, while dependency-sensitive
+additions, divisions, and state corrections remain individual operations.
+This avoids the overhead of batching every dependency stage.
+
+The optimized filter stores the covariance symmetrically (`p10 = p01`), which
+is valid for this constant-velocity model and removes duplicate covariance
+operations without changing the model.
+
 ## Randomized UART Scoreboard
 
 For host-driven randomized verification, flash the binary UART bridge:
