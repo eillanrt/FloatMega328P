@@ -37,6 +37,19 @@ You need:
 The library uses raw IEEE-754 binary64 values. It does not use the AVR's
 native floating-point types.
 
+## Default communication settings
+
+The default board and serial settings are:
+
+- Programmer/serial port: `COM9`
+- Programmer baud rate: `115200`
+- UART monitor baud rate: `115200`
+- SPI clock: `8 MHz`
+
+These defaults are used by the Makefile, firmware examples, and verification
+instructions. Override `PORT`, `BAUD`, or `MONITOR_BAUD` on a Make command when
+using different hardware.
+
 ## Files
 
 | File | Purpose |
@@ -349,10 +362,28 @@ can use the COM port at a time.
 | Run the arithmetic benchmark | `make build-benchmark` | `make flash-benchmark` |
 | Run the arithmetic stress test | `make build-stress-test` | `make flash-stress-test` |
 | Run the Kalman benchmark | `make build-kalman` | `make flash-kalman` |
+| Run the Newton-Raphson demo | `make build-newton-raphson` | `make flash-newthon-raphson` |
+| Run the batched Newton-Raphson benchmark | `make build-newton-raphson-benchmark` | `make flash-newthon-raphson-benchmark` |
 
 The `flash-*` targets automatically build the required firmware first, so the
 separate build command is optional. The randomized workflow is the
 recommended verification flow described below.
+
+The Newton-Raphson target demonstrates calculating `sqrt(2)` using
+`x_next = 0.5 * (x + 2 / x)`. It prints native AVR and FPGA values for every
+iteration, followed by accuracy and timing comparisons. The flash target is
+named `flash-newthon-raphson` to match the requested command spelling.
+
+For throughput testing across independent calculations, use:
+
+```text
+make flash-newthon-raphson-benchmark
+```
+
+This batches the independent multiplication and division operations for four
+square roots, then performs the dependency-sensitive additions individually.
+The `flash-newthon-raphso` and `flash-newthon-raphso-benchmark` spellings are
+also accepted as compatibility aliases.
 
 ### 3. Run randomized verification
 
@@ -368,7 +399,7 @@ Then run the Python scoreboard manually from the repository root. The default
 run performs 1000 transactions:
 
 ```bash
-python verification/rand_scoreboard.py --port COM9 --count 1000 --seed 12345
+python verification/rand_scoreboard.py --port COM9 --baud 115200 --count 1000 --seed 12345
 ```
 
 The Python program:

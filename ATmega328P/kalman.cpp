@@ -185,7 +185,7 @@ int main(void) {
     FloatMega328P_Host fpu;
     fpu.init();
     /*
-     * run-kalman flashes first and starts Python second. Leave enough time
+     * flash-kalman flashes first and starts Python second. Leave enough time
      * for avrdude to close the port and for pyserial to open it.
      */
     _delay_ms(8000);

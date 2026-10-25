@@ -116,7 +116,7 @@ def read_response(ser):
 
 def parse_args():
     parser = argparse.ArgumentParser(description="Randomized FloatMega328P UART scoreboard")
-    parser.add_argument("--port", default="COM3", help="UART port")
+    parser.add_argument("--port", default="COM9", help="UART port (default: COM9)")
     parser.add_argument("--baud", type=int, default=115200, help="UART baud rate")
     parser.add_argument("--timeout", type=float, default=2.0, help="UART read timeout in seconds")
     parser.add_argument(

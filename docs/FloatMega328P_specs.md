@@ -30,6 +30,11 @@ appropriate for an undergraduate hardware project.
 The ATmega328P is the controller and SPI master. The FPGA is the SPI slave
 and performs the arithmetic.
 
+The default host communication settings are a `115200` baud UART on `COM9`
+and an `8 MHz` ATmega328P SPI clock. The FPGA RTL SPI interface is compatible
+with this 8 MHz SPI clock. Use the project Makefile and verification tools'
+configuration options when a different serial port or baud rate is required.
+
 For each operation:
 
 1. The Arduino waits until the FPGA reports that it is ready.

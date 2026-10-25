@@ -7,7 +7,7 @@ import time
 
 def main():
     parser = argparse.ArgumentParser(description="Read the ATmega328P stress-test output.")
-    parser.add_argument("--port", required=True, help="Serial port, for example COM9")
+    parser.add_argument("--port", default="COM9", help="Serial port (default: COM9)")
     parser.add_argument("--baud", type=int, default=115200)
     parser.add_argument("--timeout", type=float, default=120.0)
     args = parser.parse_args()

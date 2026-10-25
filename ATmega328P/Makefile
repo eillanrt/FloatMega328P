@@ -22,6 +22,8 @@ PYTHON = python
 BENCHMARK_SCRIPT = ../verification/benchmark.py
 KALMAN_SCRIPT = ../verification/kalman.py
 STRESS_TEST_SCRIPT = ../verification/stress_test.py
+NEWTON_RAPHSON_SCRIPT = ../verification/newton_raphson.py
+NEWTON_RAPHSON_BENCHMARK_SCRIPT = ../verification/newton_raphson_benchmark.py
 
 CXXFLAGS = -mmcu=$(MCU) -DF_CPU=$(F_CPU) -Os -Wall -Wextra $(INCLUDES)
 
@@ -49,10 +51,18 @@ STRESS_TEST_ELF = stress_test.elf
 STRESS_TEST_HEX = stress_test.hex
 KALMAN_ELF = kalman.elf
 KALMAN_HEX = kalman.hex
+NEWTON_RAPHSON_ELF = newton_raphson.elf
+NEWTON_RAPHSON_HEX = newton_raphson.hex
+NEWTON_RAPHSON_BENCHMARK_ELF = newton_raphson_benchmark.elf
+NEWTON_RAPHSON_BENCHMARK_HEX = newton_raphson_benchmark.hex
 
 .PHONY: all build-main build-scoreboard build-rand-scoreboard \
-	build-benchmark build-kalman build-stress-test flash-main flash-scoreboard \
-	flash-rand-scoreboard flash-benchmark flash-kalman flash-stress-test monitor clean
+	build-benchmark build-kalman build-stress-test build-newton-raphson \
+	build-newton-raphson-benchmark \
+	flash-main flash-scoreboard flash-rand-scoreboard flash-benchmark \
+	flash-kalman flash-stress-test flash-newthon-raphson \
+	flash-newthon-raphson-benchmark flash-newthon-raphso \
+	flash-newthon-raphso-benchmark monitor clean
 
 # Build the simple library-usage example by default.
 all: build-main
@@ -74,6 +84,12 @@ build-stress-test: $(STRESS_TEST_HEX)
 
 build-kalman: $(KALMAN_HEX)
 	$(SIZE) $(KALMAN_ELF)
+
+build-newton-raphson: $(NEWTON_RAPHSON_HEX)
+	$(SIZE) $(NEWTON_RAPHSON_ELF)
+
+build-newton-raphson-benchmark: $(NEWTON_RAPHSON_BENCHMARK_HEX)
+	$(SIZE) $(NEWTON_RAPHSON_BENCHMARK_ELF)
 
 # Flash the selected application; verifier targets also run their host checker.
 flash-main: $(MAIN_HEX)
@@ -97,12 +113,27 @@ flash-kalman: $(KALMAN_HEX)
 	$(FLASH) -U flash:w:$(KALMAN_HEX):i
 	$(PYTHON) $(KALMAN_SCRIPT) --port $(PORT) --baud $(MONITOR_BAUD)
 
+flash-newthon-raphson: $(NEWTON_RAPHSON_HEX)
+	$(FLASH) -U flash:w:$(NEWTON_RAPHSON_HEX):i
+	$(PYTHON) $(NEWTON_RAPHSON_SCRIPT) --port $(PORT) --baud $(MONITOR_BAUD)
+
+flash-newthon-raphson-benchmark: $(NEWTON_RAPHSON_BENCHMARK_HEX)
+	$(FLASH) -U flash:w:$(NEWTON_RAPHSON_BENCHMARK_HEX):i
+	$(PYTHON) $(NEWTON_RAPHSON_BENCHMARK_SCRIPT) --port $(PORT) --baud $(MONITOR_BAUD)
+
+# Compatibility aliases for the abbreviated spelling.
+flash-newthon-raphso: flash-newthon-raphson
+
+flash-newthon-raphso-benchmark: flash-newthon-raphson-benchmark
+
 %.o: %.cpp
 	$(CXX) $(CXXFLAGS) -c $< -o $@
 
 benchmark.o: CXXFLAGS += -mdouble=64
 stress_test.o: CXXFLAGS += -mdouble=64
 kalman.o: CXXFLAGS += -mdouble=64
+newton_raphson.o: CXXFLAGS += -mdouble=64
+newton_raphson_benchmark.o: CXXFLAGS += -mdouble=64
 
 benchmark_FloatMega328P_Host.o: lib/FloatMega328P_Host.cpp
 	$(CXX) $(CXXFLAGS) -mdouble=64 -DENABLE_PROFILING=0 -c $< -o $@
@@ -128,6 +159,12 @@ $(STRESS_TEST_ELF): stress_test.o $(BENCHMARK_LIB_OBJS)
 $(KALMAN_ELF): kalman.o $(KALMAN_LIB_OBJS)
 	$(CXX) -mmcu=$(MCU) $^ -o $@
 
+$(NEWTON_RAPHSON_ELF): newton_raphson.o $(KALMAN_LIB_OBJS)
+	$(CXX) -mmcu=$(MCU) $^ -o $@
+
+$(NEWTON_RAPHSON_BENCHMARK_ELF): newton_raphson_benchmark.o $(KALMAN_LIB_OBJS)
+	$(CXX) -mmcu=$(MCU) $^ -o $@
+
 $(MAIN_HEX): $(MAIN_ELF)
 	$(OBJCOPY) -O ihex -R .eeprom $< $@
 
@@ -146,6 +183,12 @@ $(STRESS_TEST_HEX): $(STRESS_TEST_ELF)
 $(KALMAN_HEX): $(KALMAN_ELF)
 	$(OBJCOPY) -O ihex -R .eeprom $< $@
 
+$(NEWTON_RAPHSON_HEX): $(NEWTON_RAPHSON_ELF)
+	$(OBJCOPY) -O ihex -R .eeprom $< $@
+
+$(NEWTON_RAPHSON_BENCHMARK_HEX): $(NEWTON_RAPHSON_BENCHMARK_ELF)
+	$(OBJCOPY) -O ihex -R .eeprom $< $@
+
 # Read serial output using Python's built-in serial monitor
 monitor:
 	python -m serial.tools.miniterm $(PORT) $(MONITOR_BAUD)
@@ -159,4 +202,7 @@ clean:
 		$(RAND_SCOREBOARD_ELF) $(RAND_SCOREBOARD_HEX) \
 		$(BENCHMARK_ELF) $(BENCHMARK_HEX) \
 		stress_test.o $(STRESS_TEST_ELF) $(STRESS_TEST_HEX) \
-		kalman.o $(KALMAN_ELF) $(KALMAN_HEX)
+		kalman.o $(KALMAN_ELF) $(KALMAN_HEX) \
+		newton_raphson.o $(NEWTON_RAPHSON_ELF) $(NEWTON_RAPHSON_HEX) \
+		newton_raphson_benchmark.o $(NEWTON_RAPHSON_BENCHMARK_ELF) \
+		$(NEWTON_RAPHSON_BENCHMARK_HEX)
