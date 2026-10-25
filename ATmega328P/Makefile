@@ -3,17 +3,18 @@ F_CPU = 16000000UL
 
 # Arduino Uno bootloader settings
 PROGRAMMER = arduino
-BAUD = 115200
+BAUD ?= 115200
 # Update PORT to match your system (e.g., COM3 on Windows, /dev/ttyUSB0 or /dev/ttyACM0 on Linux)
-PORT = COM9
+PORT ?= COM9
 
 # Serial Monitor Baud Rate (set to whatever UART baud you configured in your code, e.g., 9600 or 115200)
-MONITOR_BAUD = 115200
+MONITOR_BAUD ?= 115200
 
 CXX = avr-g++
 OBJCOPY = avr-objcopy
 SIZE = avr-size
 AVRDUDE = avrdude
+FLASH = $(AVRDUDE) -c $(PROGRAMMER) -p m328p -P $(PORT) -b $(BAUD) -D
 
 # Include directories
 INCLUDES = -I. -Ilib -Ilib/SPI -Ilib/UART -Ilib/Timer
@@ -49,51 +50,51 @@ STRESS_TEST_HEX = stress_test.hex
 KALMAN_ELF = kalman.elf
 KALMAN_HEX = kalman.hex
 
-.PHONY: all compile-main compile-scoreboard compile-rand-scoreboard \
-	compile-benchmark compile-kalman compile-stress-test run-main run-scoreboard \
-	run-rand-scoreboard run-benchmark run-kalman run-stress-test monitor clean
+.PHONY: all build-main build-scoreboard build-rand-scoreboard \
+	build-benchmark build-kalman build-stress-test flash-main flash-scoreboard \
+	flash-rand-scoreboard flash-benchmark flash-kalman flash-stress-test monitor clean
 
 # Build the simple library-usage example by default.
-all: compile-main
+all: build-main
 
-compile-main: $(MAIN_HEX)
+build-main: $(MAIN_HEX)
 	$(SIZE) $(MAIN_ELF)
 
-compile-scoreboard: $(SCOREBOARD_HEX)
+build-scoreboard: $(SCOREBOARD_HEX)
 	$(SIZE) $(SCOREBOARD_ELF)
 
-compile-rand-scoreboard: $(RAND_SCOREBOARD_HEX)
+build-rand-scoreboard: $(RAND_SCOREBOARD_HEX)
 	$(SIZE) $(RAND_SCOREBOARD_ELF)
 
-compile-benchmark: $(BENCHMARK_HEX)
+build-benchmark: $(BENCHMARK_HEX)
 	$(SIZE) $(BENCHMARK_ELF)
 
-compile-stress-test: $(STRESS_TEST_HEX)
+build-stress-test: $(STRESS_TEST_HEX)
 	$(SIZE) $(STRESS_TEST_ELF)
 
-compile-kalman: $(KALMAN_HEX)
+build-kalman: $(KALMAN_HEX)
 	$(SIZE) $(KALMAN_ELF)
 
-# On an embedded board, "run" means flash the selected application.
-run-main: $(MAIN_HEX)
-	$(AVRDUDE) -c $(PROGRAMMER) -p m328p -P $(PORT) -b $(BAUD) -D -U flash:w:$(MAIN_HEX):i
+# Flash the selected application; verifier targets also run their host checker.
+flash-main: $(MAIN_HEX)
+	$(FLASH) -U flash:w:$(MAIN_HEX):i
 
-run-scoreboard: $(SCOREBOARD_HEX)
-	$(AVRDUDE) -c $(PROGRAMMER) -p m328p -P $(PORT) -b $(BAUD) -D -U flash:w:$(SCOREBOARD_HEX):i
+flash-scoreboard: $(SCOREBOARD_HEX)
+	$(FLASH) -U flash:w:$(SCOREBOARD_HEX):i
 
-run-rand-scoreboard: $(RAND_SCOREBOARD_HEX)
-	$(AVRDUDE) -c $(PROGRAMMER) -p m328p -P $(PORT) -b $(BAUD) -D -U flash:w:$(RAND_SCOREBOARD_HEX):i
+flash-rand-scoreboard: $(RAND_SCOREBOARD_HEX)
+	$(FLASH) -U flash:w:$(RAND_SCOREBOARD_HEX):i
 
-run-benchmark: $(BENCHMARK_HEX)
-	$(AVRDUDE) -c $(PROGRAMMER) -p m328p -P $(PORT) -b $(BAUD) -D -U flash:w:$(BENCHMARK_HEX):i
+flash-benchmark: $(BENCHMARK_HEX)
+	$(FLASH) -U flash:w:$(BENCHMARK_HEX):i
 	$(PYTHON) $(BENCHMARK_SCRIPT) --port $(PORT) --baud $(MONITOR_BAUD)
 
-run-stress-test: $(STRESS_TEST_HEX)
-	$(AVRDUDE) -c $(PROGRAMMER) -p m328p -P $(PORT) -b $(BAUD) -D -U flash:w:$(STRESS_TEST_HEX):i
+flash-stress-test: $(STRESS_TEST_HEX)
+	$(FLASH) -U flash:w:$(STRESS_TEST_HEX):i
 	$(PYTHON) $(STRESS_TEST_SCRIPT) --port $(PORT) --baud $(MONITOR_BAUD)
 
-run-kalman: $(KALMAN_HEX)
-	$(AVRDUDE) -c $(PROGRAMMER) -p m328p -P $(PORT) -b $(BAUD) -D -U flash:w:$(KALMAN_HEX):i
+flash-kalman: $(KALMAN_HEX)
+	$(FLASH) -U flash:w:$(KALMAN_HEX):i
 	$(PYTHON) $(KALMAN_SCRIPT) --port $(PORT) --baud $(MONITOR_BAUD)
 
 %.o: %.cpp

@@ -115,7 +115,7 @@ Build and run it with:
 
 ```bash
 cd ATmega328P
-make run-kalman PORT=COM9
+make flash-kalman PORT=COM9
 ```
 
 Exact bit mismatches and ULP distances are always reported. The validator
@@ -141,8 +141,8 @@ For host-driven randomized verification, flash the binary UART bridge:
 
 ```bash
 cd ATmega328P
-make compile-rand-scoreboard
-make run-rand-scoreboard
+make build-rand-scoreboard
+make flash-rand-scoreboard
 ```
 
 Then run the Python oracle manually from the repository root. The default port
