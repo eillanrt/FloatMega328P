@@ -1,96 +1,164 @@
 # FloatMega328P
 
-## Overview
-
-FloatMega328P is a hardware accelerator project that offloads double-precision floating-point arithmetic from an ATmega328P microcontroller to an FPGA. The system is designed to be a simple but practical embedded accelerator for add, subtract, multiply, and divide operations on binary64 values.
+FloatMega328P is an embedded hardware-acceleration project that offloads
+double-precision floating-point arithmetic from an ATmega328P microcontroller
+to an FPGA. The system demonstrates how a small microcontroller can use a
+dedicated FPGA coprocessor for arithmetic-intensive workloads.
 
 The project combines:
-- AVR firmware for control and SPI communication
-- FPGA hardware for Floating Point arithmetic acceleration
-- a structured verification flow against a software reference model via Python
 
-This repository is intended to support a bachelor-level hardware acceleration system that demonstrates how a microcontroller can offload heavy floating-point math to FPGA hardware.
+- ATmega328P firmware that controls transactions and provides a host library;
+- an FPGA RTL design that receives arithmetic requests and returns results;
+- an SPI-based command and response interface; and
+- Python- and firmware-based verification against a software reference model.
 
-## High-level system block diagram
+The design is intended as a practical, undergraduate-level embedded systems
+project. It focuses on a complete hardware/software system: electrical
+interfaces, firmware, RTL, numerical behavior, measurement, and verification.
+
+## Overall system
+
+The ATmega328P acts as the host and SPI master. The FPGA acts as the
+floating-point coprocessor and SPI slave.
 
 ```text
-+-------------------+        SPI        +----------------------+
-| ATmega328P        | ----------------> | FPGA / FloatMega328P  |
-| - host controller |  opcode + A + B   | - SPI slave          |
-| - SPI master      | <---------------- | - datapath           |
-| - UART debug      |   result         | - pipeline + control |
-+-------------------+                  +----------------------+
++-------------------+        SPI and handshakes        +----------------------+
+| ATmega328P / Nano | -------------------------------> | FPGA coprocessor     |
+|                   | <------------------------------- |                      |
+| - host library    |        status and result         | - SPI interface      |
+| - SPI master      |                                  | - control logic      |
+| - UART reporting  |                                  | - FP64 datapath       |
++-------------------+                                  +----------------------+
+          |
+          | UART
+          v
+   Development computer
+   Python tools and logs
 ```
 
-## Core idea
+For a normal operation, the host sends an opcode and two 64-bit binary64
+operands. The FPGA performs the requested operation and returns a status byte
+and a 64-bit result. The public interface supports:
 
-The ATmega328P sends a command packet containing:
-- an opcode
-- operand A (64-bit double)
-- operand B (64-bit double)
+- addition;
+- subtraction;
+- multiplication; and
+- division.
 
-The FPGA receives the command, performs the arithmetic operation, and sends back a 64-bit result.
+The project uses raw IEEE-754 binary64 bit patterns at the hardware interface.
+It is not intended to be a complete IEEE-754 implementation; its supported
+numeric rules and error statuses are defined in the
+[hardware specification](docs/FloatMega328P_specs.md).
 
-This creates a simple request/response accelerator model suited for embedded systems and hardware verification.
+## Objectives
 
-## Scope
+The project objectives are to:
 
-The project is intentionally scoped to a reduced but implementable floating-point design:
-- binary64 floating-point operations only
-- FloPoCo will be used for floating-point optimization
-- add, subtract, multiply, and divide
-- round-to-nearest, ties-to-even
-- flush-to-zero for subnormals
-- simplified unsupported-case handling for extreme values
-- shared datapath and moderate pipeline depth
-- SPI communication between MCU and FPGA
+1. Build an AVR host library that packs, sends, receives, and reports 64-bit
+   floating-point operands and results.
+2. Implement a synthesizable FPGA accelerator for the four supported
+   arithmetic operations.
+3. Define a reliable SPI request/response protocol with explicit readiness,
+   start, and result handshakes.
+4. Integrate the ATmega328P and FPGA across their different voltage domains.
+5. Measure the accelerator's latency, resource usage, and practical throughput.
+6. Verify both numerical results and communication behavior using deterministic
+   test vectors, randomized tests, stress tests, and application-level
+   benchmarks.
+7. Compare FPGA-offloaded execution with ATmega328P-only software execution.
 
-## Project objectives
+The detailed RTL architecture, timing assumptions, buffering strategy,
+arithmetic rules, status encoding, and verification requirements belong in the
+[hardware specification](docs/FloatMega328P_specs.md), not in this overview.
 
-1. Design a custom AVR-based library to store and transfer 64-bit operands using union-based byte manipulation, supported by an automated test framework that validates FPGA results against the C++ standard library baseline using comprehensive test vectors.
-2. Develop Verilog HDL modules utilizing the FloPoCo framework for 64-bit floating-point add, subtract, multiply, and divide operations, implementing exception handling, a single rounding mode, and a 6–8 stage pipeline targeting a 50–100 MHz clock on the Intel Cyclone 10 LP 10CL120 FPGA.
-3. Develop SPI communication protocol and handshaking mechanism with command/opcode protocol, interrupt-driven handshaking, input/output FIFO buffers, and finite state machine for robust ATmega328P-FPGA communication.
-4. Measure logic element and DSP block consumption on the FPGA by implementing the shared additive and multiplicative datapath architectures, while analyzing timing closure and verifying timing constraints.
-5. Evaluate the system's computational performance by executing a discrete-time Kalman Filter benchmark, comparing execution latency and numerical accuracy, measured through IEEE 754 bit-level compliance and cumulative error tracking across filter iterations, against baseline ATmega328P-only software implementations, using a Python-based double-precision reference model to validate the numerical accuracy of the FPGA coprocessor's results.
+## System requirements
 
-Objective Reference: a Python double-precision reference model serves as the IEEE-754 objective that both the FPGA FPU64 core and the ATmega328P software-float baseline are checked against, alongside the C++ standard library test vectors noted in objective 1.
+### Hardware
 
-## FPU64 core architecture
+The complete system requires:
 
-- FP_AS_datapath (add/subtract) uses the FloPoCo core FPAdd_11_52_Freq300_uid2, a 6-cycle pipeline generated with a frequency=300 target.
-- FPMulDiv_datapath64 uses the FloPoCo core FPMult_11_52_uid2_Freq765_uid3, an 8-cycle pipeline generated with a frequency=765 target.
-= Division is implemented via Newton-Raphson iteration that reuses the shared multiplier rather than instantiating a separate divider core: 4 iterations, UQ4.60 fixed-point representation, minimax linear seed constant C0 ≈ 1.457, and no edge-case branching inside the core datapath.
-- FloPoCo frequency over-targeting rationale: FloPoCo's DummyFPGA target model produces 0-cycle combinational cores when given low/realistic frequency targets, so over-targeting frequency is the mechanism used to force the required pipeline depth out of the generator.
-- The design uses a single clock domain throughout the FPU core itself — no CDC handling is needed internal to the FPU datapath. A CDC boundary does exist at the SPI interface
+- an ATmega328P board, such as an Arduino Nano;
+- a compatible Intel Cyclone 10 FPGA development board;
+- the FloatMega328P FPGA design and board interconnect;
+- 5 V to 3.3 V SPI signal translation;
+- a UART connection for firmware output and Python communication; and
+- the shared reset circuit for coordinated ATmega328P and FPGA reset.
 
-## SPI interface notes
-- FIFOs: Two small on-chip queues (~8 entries each) sit between the SPI slave and the FPU — one holds incoming requests, one holds finished results waiting to be read.
-- Why async: SPI runs on its own clock (SCLK), the FPU runs on the FPGA's system clock — different, unsynced clocks. So the FIFOs need to be async (dual-clock) type, not a plain single-clock FIFO.
-- Timing reported separately: FPU compute time and full SPI round-trip time are measured and reported as two separate numbers, never combined.
-o_done as a single-cycle pulse risks being missed by Arduino-side polling; It is recommended to stay high until the next command is sent, so it can't be missed.
-SPI is the bottleneck: at 1MHz, SPI caps out around 5,200 ops/sec no matter how fast the FPU is — SPI is the real limit, not the FPU core.
-Test plan: an SPI test progression, one variable at a time, building up to the Python software/full Kalman filter benchmark.
-Sequential vs. batch: same hardware, two ways of sending requests — sequential (send one, wait for the answer, send the next) vs. batch (send several without waiting, read answers as they come back). Only the sending pattern changes between the two test runs.
+The ATmega328P and FPGA use different logic-voltage domains. Do not connect
+their SPI signals directly unless the electrical requirements have been
+verified. The board-level parts, pin assignments, and reset wiring are
+documented in the [project resources](docs/Resources.md).
 
-## Hardware interface summary
+### Software and tools
 
-The system shall use:
-- SPI for command and result transfer
-- active-low chip select for transaction framing
-- MSB-first byte ordering for 64-bit data transfers
-- a result-ready handshake from FPGA to MCU
-- a request-ready handshake from MCU to FPGA
-- SN74LVC245AN as the voltage-level shifter between the 5 V ATmega328P and 3.3 V FPGA domains
+Depending on the workflow, the project uses:
 
-Level shifting is implemented with two SN74LVC245 chips: one locked A→B for the SCK/MOSI/CS lines, and one locked B→A for the MISO line. OE is tied permanently to GND and DIR is hardwired (not auto-sensing) on both chips. This fixed-direction approach was chosen over auto-sensing parts like the TXS0108E/TXB0104, which were rejected due to unreliable auto-sensing behavior on toggling clock lines. The thesis defense justification: SPI is bidirectional at the protocol level but unidirectional per physical wire, which justifies using fixed-direction buffers instead of auto-sensing transceivers.
+- an AVR-GCC toolchain and `make` for firmware builds;
+- an FPGA HDL toolchain suitable for the target Cyclone 10 board;
+- Python 3 for host-side verification tools;
+- the Python `pyserial` package for UART communication; and
+- a serial terminal or equivalent tool for inspecting UART output.
 
-## Repository organization
+Build, flashing, and board-specific setup instructions are maintained in the
+[ATmega328P documentation](ATmega328P/README.md) and
+[verification documentation](verification/README.md). The repository does not
+claim that every required vendor tool is installed automatically.
 
-- [ATmega328P](ATmega328P) — MCU firmware and AVR-side library
-- [RTL](RTL) — FPGA hardware implementation and datapath modules
-- [docs](docs) — formal project specification and design notes
-- [verification](verification) — validation and testing-related materials
+## Repository structure
 
-## Notes
+```text
+.
+├── ATmega328P/
+│   ├── main.cpp                 Example firmware and basic tests
+│   ├── benchmark.cpp            Firmware benchmark
+│   ├── rand_scoreboard.cpp      Firmware UART bridge for randomized tests
+│   ├── scoreboard.cpp           Deterministic firmware scoreboard
+│   ├── stress_test.cpp          Firmware stress benchmark
+│   ├── Makefile                 AVR build and upload targets
+│   └── lib/                     AVR host, SPI, UART, and timer code
+├── RTL/
+│   ├── TopFP64.sv               FPGA top-level integration
+│   ├── reset_controller.sv      Shared-button reset handling
+│   ├── FIFO64.sv                FPGA FIFO storage
+│   ├── FP64_Add.sv              Add/subtract datapath support
+│   ├── Compiled_*.sv            Generated or integrated FP arithmetic
+│   └── Batch64*.sv              Packet and handshake support
+├── docs/
+│   ├── FloatMega328P_specs.md   Detailed system and RTL specification
+│   └── Resources.md             Schematics, datasheets, and board references
+├── verification/
+│   ├── README.md                Verification strategy and procedures
+│   ├── benchmark.py             Benchmark output reader
+│   ├── rand_scoreboard.py       Randomized UART scoreboard
+│   └── stress_test.py           Stress-test output reader
+├── CONTRIBUTING.md
+└── LICENSE
+```
 
-This README provides the high-level project overview only. Detailed installation, rebuild, and environment setup instructions will be added later when the project is ready for reproduction and use.
+## Where to start
+
+1. Read this README for the project purpose, requirements, and repository map.
+2. Read the [hardware specification](docs/FloatMega328P_specs.md) before
+   changing the SPI protocol, reset behavior, numeric rules, or RTL structure.
+3. Review the [ATmega328P README](ATmega328P/README.md) before building or
+   flashing firmware.
+4. Review the [verification README](verification/README.md) before running
+   scoreboards or benchmarks.
+5. Use [Resources.md](docs/Resources.md) for board documentation, schematics,
+   component datasheets, and pinout references.
+
+## Important operating rule
+
+The shared reset restarts both the ATmega328P and FPGA, but it does not restart
+an already-running Python process. **Do not press the reset button while a
+Python verification script is running.** Stop the script first. If reset is
+pressed during a run, the active transaction and FPGA queues are lost, and the
+Python process can become out of sync with the restarted hardware. Release the
+button, wait for both devices to initialize, and start a fresh verification run.
+
+## Project status
+
+This repository contains the prototype firmware, RTL, documentation, and
+verification flow. Some board-specific build and reproduction steps depend on
+the FPGA toolchain and connected hardware, so consult the subsystem
+documentation before attempting a complete build.
