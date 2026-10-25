@@ -37,6 +37,19 @@ You need:
 The library uses raw IEEE-754 binary64 values. It does not use the AVR's
 native floating-point types.
 
+## Default communication settings
+
+The default board and serial settings are:
+
+- Programmer/serial port: `COM9`
+- Programmer baud rate: `115200`
+- UART monitor baud rate: `115200`
+- SPI clock: `8 MHz`
+
+These defaults are used by the Makefile, firmware examples, and verification
+instructions. Override `PORT`, `BAUD`, or `MONITOR_BAUD` on a Make command when
+using different hardware.
+
 ## Files
 
 | File | Purpose |
@@ -326,27 +339,51 @@ or use `mingw32-make` with the same targets.
 
 ### 1. Configure the serial port
 
-Open `ATmega328P/Makefile` and set `PORT` to the ATmega328P port. For example:
+The Makefile defaults are `PORT=COM9`, `BAUD=115200`, and
+`MONITOR_BAUD=115200`. Override them consistently on any flash target:
 
-```make
-PORT = COM9
+```text
+make flash-benchmark PORT=COM9
+make flash-stress-test PORT=COM9
+make flash-kalman PORT=COM9
 ```
 
-The programmer baud rate and the UART application baud rate are both
-`115200` by default. Close any serial monitor before flashing or running the
-Python scoreboard because only one program can use the COM port at a time.
+The `PORT` argument is optional when the default is correct. Close any serial
+monitor before flashing or running a Python verifier because only one program
+can use the COM port at a time.
 
 ### 2. Choose a firmware workflow
 
 | Goal | Build | Flash |
 | --- | --- | --- |
-| Run the simple example | `make compile-main` | `make run-main` |
-| Run the legacy board-side tests | `make compile-scoreboard` | `make run-scoreboard` |
-| Run randomized host-side tests | `make compile-rand-scoreboard` | `make run-rand-scoreboard` |
+| Run the simple example | `make build-main` | `make flash-main` |
+| Run the legacy board-side tests | `make build-scoreboard` | `make flash-scoreboard` |
+| Run randomized host-side tests | `make build-rand-scoreboard` | `make flash-rand-scoreboard` |
+| Run the arithmetic benchmark | `make build-benchmark` | `make flash-benchmark` |
+| Run the arithmetic stress test | `make build-stress-test` | `make flash-stress-test` |
+| Run the Kalman benchmark | `make build-kalman` | `make flash-kalman` |
+| Run the Newton-Raphson demo | `make build-newton-raphson` | `make flash-newthon-raphson` |
+| Run the batched Newton-Raphson benchmark | `make build-newton-raphson-benchmark` | `make flash-newthon-raphson-benchmark` |
 
-The `run-*` targets automatically build the required firmware first, so the
-separate compile command is optional. The randomized workflow is the
+The `flash-*` targets automatically build the required firmware first, so the
+separate build command is optional. The randomized workflow is the
 recommended verification flow described below.
+
+The Newton-Raphson target demonstrates calculating `sqrt(2)` using
+`x_next = 0.5 * (x + 2 / x)`. It prints native AVR and FPGA values for every
+iteration, followed by accuracy and timing comparisons. The flash target is
+named `flash-newthon-raphson` to match the requested command spelling.
+
+For throughput testing across independent calculations, use:
+
+```text
+make flash-newthon-raphson-benchmark
+```
+
+This batches the independent multiplication and division operations for four
+square roots, then performs the dependency-sensitive additions individually.
+The `flash-newthon-raphso` and `flash-newthon-raphso-benchmark` spellings are
+also accepted as compatibility aliases.
 
 ### 3. Run randomized verification
 
@@ -354,7 +391,7 @@ From the repository root, build and flash the binary UART bridge:
 
 ```bash
 cd ATmega328P
-make run-rand-scoreboard
+make flash-rand-scoreboard
 cd ..
 ```
 
@@ -362,7 +399,7 @@ Then run the Python scoreboard manually from the repository root. The default
 run performs 1000 transactions:
 
 ```bash
-python verification/rand_scoreboard.py --port COM9 --count 1000 --seed 12345
+python verification/rand_scoreboard.py --port COM9 --baud 115200 --count 1000 --seed 12345
 ```
 
 The Python program:

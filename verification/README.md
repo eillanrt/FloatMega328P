@@ -2,6 +2,24 @@
 
 This directory documents the verification approach for the FloatMega328P accelerator.
 
+## Default serial settings
+
+Verification commands use these defaults:
+
+- Port: `COM9`
+- Baud rate: `115200`
+
+The Makefile passes `PORT=COM9` and `MONITOR_BAUD=115200` to the Python
+verifiers unless they are overridden on the command line. For example:
+
+```bash
+cd ATmega328P
+make flash-kalman
+```
+
+Use `PORT=<port>` and `MONITOR_BAUD=<baud>` for a different board or UART
+configuration.
+
 ## Scoreboard-Based Verification on ATmega328P
 
 Since external simulation tools (ModelSim, cocotb) are not available, verification is performed directly on the ATmega328P using a scoreboard approach.
@@ -115,7 +133,7 @@ Build and run it with:
 
 ```bash
 cd ATmega328P
-make run-kalman PORT=COM9
+make flash-kalman PORT=COM9
 ```
 
 Exact bit mismatches and ULP distances are always reported. The validator
@@ -135,21 +153,53 @@ The optimized filter stores the covariance symmetrically (`p10 = p01`), which
 is valid for this constant-velocity model and removes duplicate covariance
 operations without changing the model.
 
+## Newton-Raphson demonstration
+
+For a layperson-friendly demonstration, the project includes a square-root
+calculation using:
+
+```text
+x_next = 0.5 * (x + 2 / x)
+```
+
+The firmware calculates `sqrt(2)` from an initial guess of `1.0`. The terminal
+shows each iteration from both the native AVR and FPGA paths, then reports the
+final answer, ULP error, and execution time:
+
+```bash
+cd ATmega328P
+make flash-newthon-raphson
+```
+
+This uses the default `COM9` port and `115200` baud rate. The target name uses
+the requested `newthon-raphson` spelling.
+
+For the optimized throughput version, run:
+
+```bash
+cd ATmega328P
+make flash-newthon-raphson-benchmark
+```
+
+It evaluates four independent square roots and batches eight independent
+FPGA operations per iteration. The dependency-sensitive additions remain
+individual operations so the numerical method stays correct.
+
 ## Randomized UART Scoreboard
 
 For host-driven randomized verification, flash the binary UART bridge:
 
 ```bash
 cd ATmega328P
-make compile-rand-scoreboard
-make run-rand-scoreboard
+make build-rand-scoreboard
+make flash-rand-scoreboard
 ```
 
-Then run the Python oracle manually from the repository root. The default port
-is `COM3`; pass `--port` for the port used by the board:
+Then run the Python oracle manually from the repository root. The default port is `COM9` and the default baud rate is `115200`; pass
+`--port` or `--baud` for a different board:
 
 ```bash
-python verification/rand_scoreboard.py --port COM3 --count 1000 --seed 12345
+python verification/rand_scoreboard.py --port COM9 --baud 115200 --count 1000 --seed 12345
 ```
 
 The Python process sends each 17-byte command (`[opcode][operand A][operand B]`)

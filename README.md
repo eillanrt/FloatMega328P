@@ -104,35 +104,30 @@ Build, flashing, and board-specific setup instructions are maintained in the
 [verification documentation](verification/README.md). The repository does not
 claim that every required vendor tool is installed automatically.
 
+## Default communication settings
+
+The standard host configuration is:
+
+- Serial port: `COM9`
+- UART baud rate: `115200`
+- Monitor/verification baud rate: `115200`
+- ATmega328P SPI clock: `8 MHz`
+
+These are the defaults used by the Makefile and verification examples. Pass
+an explicit `PORT`, `BAUD`, or `MONITOR_BAUD` value when using different
+hardware. The FPGA SPI interface is compatible with the ATmega328P's default
+8 MHz SPI clock.
+
 ## Repository structure
 
 ```text
 .
-├── ATmega328P/
-│   ├── main.cpp                 Example firmware and basic tests
-│   ├── benchmark.cpp            Firmware benchmark
-│   ├── rand_scoreboard.cpp      Firmware UART bridge for randomized tests
-│   ├── scoreboard.cpp           Deterministic firmware scoreboard
-│   ├── stress_test.cpp          Firmware stress benchmark
-│   ├── Makefile                 AVR build and upload targets
-│   └── lib/                     AVR host, SPI, UART, and timer code
-├── RTL/
-│   ├── TopFP64.sv               FPGA top-level integration
-│   ├── reset_controller.sv      Shared-button reset handling
-│   ├── FIFO64.sv                FPGA FIFO storage
-│   ├── FP64_Add.sv              Add/subtract datapath support
-│   ├── Compiled_*.sv            Generated or integrated FP arithmetic
-│   └── Batch64*.sv              Packet and handshake support
-├── docs/
-│   ├── FloatMega328P_specs.md   Detailed system and RTL specification
-│   └── Resources.md             Schematics, datasheets, and board references
-├── verification/
-│   ├── README.md                Verification strategy and procedures
-│   ├── benchmark.py             Benchmark output reader
-│   ├── rand_scoreboard.py       Randomized UART scoreboard
-│   └── stress_test.py           Stress-test output reader
-├── CONTRIBUTING.md
-└── LICENSE
+├── ATmega328P/      AVR firmware, host library, benchmarks, demos, and Makefile
+├── RTL/             FPGA SystemVerilog design, arithmetic datapaths, and FIFOs
+├── docs/            Hardware specifications, resources, and project documentation
+├── verification/    Python reference models, UART tools, and verification guides
+├── CONTRIBUTING.md  Contribution guidelines
+└── LICENSE          Project license
 ```
 
 ## Where to start
@@ -146,6 +141,33 @@ claim that every required vendor tool is installed automatically.
    scoreboards or benchmarks.
 5. Use [Resources.md](docs/Resources.md) for board documentation, schematics,
    component datasheets, and pinout references.
+
+## Simple numerical demonstration
+
+For a short public demonstration, run the Newton-Raphson square-root example:
+
+```text
+cd ATmega328P
+make flash-newthon-raphson
+```
+
+It calculates `sqrt(2)` repeatedly using `x_next = 0.5 * (x + 2 / x)`.
+The terminal shows every iteration from the native ATmega328P software path
+and the FloatMega328P FPGA path side by side, followed by the final answer,
+ULP accuracy, and execution time. This demonstrates the FPU without requiring
+matrix or Kalman-filter knowledge. The target uses the requested
+`newthon-raphson` spelling.
+
+For the optimized throughput demonstration, use:
+
+```text
+cd ATmega328P
+make flash-newthon-raphson-benchmark
+```
+
+This version calculates four square roots and batches the independent FPGA
+operations. It is intended to show throughput; the regular target is better
+when explaining the algorithm step by step.
 
 ## Important operating rule
 
