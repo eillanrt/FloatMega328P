@@ -1,4 +1,4 @@
-#!/usr/bin/env python3
+#!/usr/bin/env python
 """Read and validate the compact Kalman benchmark."""
 
 import argparse
