@@ -128,28 +128,49 @@ def main():
     offload_max_ulp = state_ulp_distance(offload_state, reference)
     native_cumulative_error = sum(abs(a - b) for a, b in zip(native_state, reference))
     cumulative_error = sum(abs(a - b) for a, b in zip(offload_state, reference))
-    print("\n=== FloatMega328P Kalman Benchmark ===")
-    print(f"Iterations: {steps}")
-    print(f"Native software latency: {native_us} us ({native_us / steps:.3f} us/iteration)")
-    print(f"FPGA offload latency:    {offload_us} us ({offload_us / steps:.3f} us/iteration)")
-    print(f"Native reference bit mismatches: {native_mismatches}")
-    print(f"Native maximum ULP distance:     {native_max_ulp}")
-    print(f"Native cumulative absolute error: {native_cumulative_error:.17g}")
-    print(f"FPGA reference bit mismatches:   {offload_mismatches}")
-    print(f"FPGA maximum ULP distance:       {offload_max_ulp}")
-    print(f"FPGA cumulative absolute error:  {cumulative_error:.17g}")
+    print("\n" + "=" * 58)
+    print("           FloatMega328P Kalman Benchmark")
+    print("=" * 58)
+    print("\nWORKLOAD")
+    print(f"  Filter iterations: {steps}")
+    print("  Compared paths:    Native AVR software vs FPGA offload")
+
+    print("\nPERFORMANCE")
+    print("  Path                 Total time       Per iteration")
+    print("  -----------------------------------------------------")
+    print(f"  Native AVR           {native_us:>8} us       {native_us / steps:>10.3f} us")
+    print(f"  FloatMega328P FPGA   {offload_us:>8} us       {offload_us / steps:>10.3f} us")
     if native_us:
         ratio = offload_us / native_us
         difference = native_us - offload_us
         percentage = abs(difference) * 100.0 / native_us
         if difference >= 0:
-            print(f"FPGA speedup: {native_us / offload_us:.2f}x ({percentage:.2f}% faster)")
+            performance_summary = (
+                f"{native_us / offload_us:.2f}x faster ({percentage:.2f}% faster)"
+            )
         else:
-            print(f"FPGA slowdown: {ratio:.2f}x ({percentage:.2f}% slower)")
-    print("\nInterpretation:")
-    print("  Timing includes AVR control, SPI transfers, FPGA arithmetic, and result reads.")
-    print(f"  Native accuracy: {native_mismatches}/6 fields differ, worst case {native_max_ulp} ULP.")
-    print(f"  FPGA accuracy:   {offload_mismatches}/6 fields differ, worst case {offload_max_ulp} ULP.")
+            performance_summary = f"{ratio:.2f}x slower ({percentage:.2f}% slower)"
+        print(f"  FPGA comparison:    {performance_summary}")
+
+    print("\nNUMERICAL ACCURACY")
+    print("  Path                 Different fields   Worst ULP   Cumulative error")
+    print("  ---------------------------------------------------------------------")
+    print(
+        f"  Native AVR           {native_mismatches:>8}/6"
+        f"          {native_max_ulp:>9}   {native_cumulative_error:.6e}"
+    )
+    print(
+        f"  FloatMega328P FPGA   {offload_mismatches:>8}/6"
+        f"          {offload_max_ulp:>9}   {cumulative_error:.6e}"
+    )
+
+    print("\nHOW TO READ THIS")
+    print("  - Different fields: final state values that differ from Python reference.")
+    print("  - Worst ULP: largest bit-level difference in any final state value.")
+    print("  - Cumulative error: sum of absolute differences across final state values.")
+    print("  - Timing includes AVR control, SPI transfers, FPGA arithmetic, and result reads.")
+    print("  - The six compared fields are position, velocity, and covariance values.")
+
     # Exact bits remain visible; acceptance allows bounded rounding divergence.
     passed = (
         steps == 64
@@ -157,7 +178,13 @@ def main():
         and native_max_ulp <= 2048
         and offload_max_ulp <= 2048
     )
-    print(f"\nRESULT: {'PASS - accuracy and timing data are valid' if passed else 'FAIL - inspect the metrics above'}")
+    print("\n" + "=" * 58)
+    print(
+        "RESULT: PASS - accuracy and timing data are valid"
+        if passed
+        else "RESULT: FAIL - inspect the metrics above"
+    )
+    print("=" * 58)
     return 0 if passed else 1
 
 
