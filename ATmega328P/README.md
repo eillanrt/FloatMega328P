@@ -87,6 +87,30 @@ int main(void) {
 
 `init()` initializes SPI, UART, the timer, and the FPGA handshake pins.
 
+## Logic-analyzer trace
+
+The default `main.cpp` example is also a simple logic-analyzer stimulus. It
+performs the four operations `2.0 + 3.0`, `2.0 - 3.0`, `2.0 * 3.0`, and
+`2.0 / 3.0` four times, with a 10 ms idle gap between operation sets, then
+prints one summary over UART. Trigger on the falling edge of SPI chip select
+and capture:
+
+| Signal | ATmega328P pin | Meaning |
+| --- | --- | --- |
+| CS | `PB2` / D10 | Start and end of each SPI frame |
+| MOSI | `PB3` / D11 | Command, opcode, and operands |
+| MISO | `PB4` / D12 | Received status and result |
+| SCK | `PB5` / D13 | 8 MHz SPI clock |
+| Command start | `PD7` / D7 | Short pulse after the command frame |
+| Result ready | `PB0` / D8 | FPGA-held-high result handshake |
+| FPGA ready | `PD4` / D4 | FPGA initialized and able to accept commands |
+
+Each operation contains a 17-byte command frame, a command-start pulse, a wait
+for the result-ready line, and a 9-byte response frame. The four operation
+opcodes make it possible to distinguish addition, subtraction, multiplication,
+and division in the analyzer. `FPGA ready` is asserted during normal operation
+and can be used as a startup/availability reference.
+
 ## Floating-Point Data
 
 The library uses the bit pattern of an IEEE-754 binary64 value.
