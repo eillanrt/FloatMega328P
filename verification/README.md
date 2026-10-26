@@ -168,17 +168,17 @@ final answer, ULP error, and execution time:
 
 ```bash
 cd ATmega328P
-make flash-newthon-raphson
+make flash-newton-raphson
 ```
 
 This uses the default `COM9` port and `115200` baud rate. The target name uses
-the requested `newthon-raphson` spelling.
+the standard `newton-raphson` spelling.
 
 For the optimized throughput version, run:
 
 ```bash
 cd ATmega328P
-make flash-newthon-raphson-benchmark
+make flash-newton-raphson-benchmark
 ```
 
 It evaluates four independent square roots and batches eight independent

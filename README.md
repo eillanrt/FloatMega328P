@@ -148,7 +148,7 @@ For a short public demonstration, run the Newton-Raphson square-root example:
 
 ```text
 cd ATmega328P
-make flash-newthon-raphson
+make flash-newton-raphson
 ```
 
 It calculates `sqrt(2)` repeatedly using `x_next = 0.5 * (x + 2 / x)`.
@@ -156,13 +156,13 @@ The terminal shows every iteration from the native ATmega328P software path
 and the FloatMega328P FPGA path side by side, followed by the final answer,
 ULP accuracy, and execution time. This demonstrates the FPU without requiring
 matrix or Kalman-filter knowledge. The target uses the requested
-`newthon-raphson` spelling.
+`newton-raphson` spelling.
 
 For the optimized throughput demonstration, use:
 
 ```text
 cd ATmega328P
-make flash-newthon-raphson-benchmark
+make flash-newton-raphson-benchmark
 ```
 
 This version calculates four square roots and batches the independent FPGA

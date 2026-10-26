@@ -114,7 +114,7 @@ def main():
         print("Benchmark output did not include a valid iteration count.", file=sys.stderr)
         return 1
 
-    print("\n=== FloatMega328P Benchmark ===")
+    print("\n=== FloatMega328P Stress Test Benchmark ===")
     print("Configuration")
     print(f"  Precision:  {precision}")
     print(f"  Iterations: {iterations}")

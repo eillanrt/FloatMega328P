@@ -362,8 +362,8 @@ can use the COM port at a time.
 | Run the arithmetic benchmark | `make build-benchmark` | `make flash-benchmark` |
 | Run the arithmetic stress test | `make build-stress-test` | `make flash-stress-test` |
 | Run the Kalman benchmark | `make build-kalman` | `make flash-kalman` |
-| Run the Newton-Raphson demo | `make build-newton-raphson` | `make flash-newthon-raphson` |
-| Run the batched Newton-Raphson benchmark | `make build-newton-raphson-benchmark` | `make flash-newthon-raphson-benchmark` |
+| Run the Newton-Raphson demo | `make build-newton-raphson` | `make flash-newton-raphson` |
+| Run the batched Newton-Raphson benchmark | `make build-newton-raphson-benchmark` | `make flash-newton-raphson-benchmark` |
 
 The `flash-*` targets automatically build the required firmware first, so the
 separate build command is optional. The randomized workflow is the
@@ -372,18 +372,16 @@ recommended verification flow described below.
 The Newton-Raphson target demonstrates calculating `sqrt(2)` using
 `x_next = 0.5 * (x + 2 / x)`. It prints native AVR and FPGA values for every
 iteration, followed by accuracy and timing comparisons. The flash target is
-named `flash-newthon-raphson` to match the requested command spelling.
+named `flash-newton-raphson`.
 
 For throughput testing across independent calculations, use:
 
 ```text
-make flash-newthon-raphson-benchmark
+make flash-newton-raphson-benchmark
 ```
 
 This batches the independent multiplication and division operations for four
 square roots, then performs the dependency-sensitive additions individually.
-The `flash-newthon-raphso` and `flash-newthon-raphso-benchmark` spellings are
-also accepted as compatibility aliases.
 
 ### 3. Run randomized verification
 

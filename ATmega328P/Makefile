@@ -60,9 +60,8 @@ NEWTON_RAPHSON_BENCHMARK_HEX = newton_raphson_benchmark.hex
 	build-benchmark build-kalman build-stress-test build-newton-raphson \
 	build-newton-raphson-benchmark \
 	flash-main flash-scoreboard flash-rand-scoreboard flash-benchmark \
-	flash-kalman flash-stress-test flash-newthon-raphson \
-	flash-newthon-raphson-benchmark flash-newthon-raphso \
-	flash-newthon-raphso-benchmark monitor clean
+	flash-kalman flash-stress-test flash-newton-raphson \
+	flash-newton-raphson-benchmark monitor clean
 
 # Build the simple library-usage example by default.
 all: build-main
@@ -113,18 +112,13 @@ flash-kalman: $(KALMAN_HEX)
 	$(FLASH) -U flash:w:$(KALMAN_HEX):i
 	$(PYTHON) $(KALMAN_SCRIPT) --port $(PORT) --baud $(MONITOR_BAUD)
 
-flash-newthon-raphson: $(NEWTON_RAPHSON_HEX)
+flash-newton-raphson: $(NEWTON_RAPHSON_HEX)
 	$(FLASH) -U flash:w:$(NEWTON_RAPHSON_HEX):i
 	$(PYTHON) $(NEWTON_RAPHSON_SCRIPT) --port $(PORT) --baud $(MONITOR_BAUD)
 
-flash-newthon-raphson-benchmark: $(NEWTON_RAPHSON_BENCHMARK_HEX)
+flash-newton-raphson-benchmark: $(NEWTON_RAPHSON_BENCHMARK_HEX)
 	$(FLASH) -U flash:w:$(NEWTON_RAPHSON_BENCHMARK_HEX):i
 	$(PYTHON) $(NEWTON_RAPHSON_BENCHMARK_SCRIPT) --port $(PORT) --baud $(MONITOR_BAUD)
-
-# Compatibility aliases for the abbreviated spelling.
-flash-newthon-raphso: flash-newthon-raphson
-
-flash-newthon-raphso-benchmark: flash-newthon-raphson-benchmark
 
 %.o: %.cpp
 	$(CXX) $(CXXFLAGS) -c $< -o $@
