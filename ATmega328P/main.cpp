@@ -18,6 +18,12 @@ int main(void) {
     FloatMega328P_Host fpu;
     fpu.init();
 
+    if (sizeof(double) != 8) {
+        UART::print("ERROR: This example requires 64-bit double precision.\r\n");
+        while (1) {
+        }
+    }
+
     // Values are passed as IEEE-754 binary64 bit patterns.
     // 2.0 = 0x4000000000000000
     // 3.0 = 0x4008000000000000

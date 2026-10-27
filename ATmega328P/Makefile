@@ -25,7 +25,7 @@ STRESS_TEST_SCRIPT = ../verification/stress_test.py
 NEWTON_RAPHSON_SCRIPT = ../verification/newton_raphson.py
 NEWTON_RAPHSON_BENCHMARK_SCRIPT = ../verification/newton_raphson_benchmark.py
 
-CXXFLAGS = -mmcu=$(MCU) -DF_CPU=$(F_CPU) -Os -Wall -Wextra $(INCLUDES)
+CXXFLAGS = -mmcu=$(MCU) -DF_CPU=$(F_CPU) -Os -Wall -Wextra -mdouble=64 $(INCLUDES)
 
 # The applications use the same library sources but have different
 # entry points and output files.
@@ -123,17 +123,11 @@ flash-newton-raphson-benchmark: $(NEWTON_RAPHSON_BENCHMARK_HEX)
 %.o: %.cpp
 	$(CXX) $(CXXFLAGS) -c $< -o $@
 
-benchmark.o: CXXFLAGS += -mdouble=64
-stress_test.o: CXXFLAGS += -mdouble=64
-kalman.o: CXXFLAGS += -mdouble=64
-newton_raphson.o: CXXFLAGS += -mdouble=64
-newton_raphson_benchmark.o: CXXFLAGS += -mdouble=64
-
 benchmark_FloatMega328P_Host.o: lib/FloatMega328P_Host.cpp
-	$(CXX) $(CXXFLAGS) -mdouble=64 -DENABLE_PROFILING=0 -c $< -o $@
+	$(CXX) $(CXXFLAGS) -DENABLE_PROFILING=0 -c $< -o $@
 
 kalman_FloatMega328P_Host.o: lib/FloatMega328P_Host.cpp
-	$(CXX) $(CXXFLAGS) -mdouble=64 -DENABLE_PROFILING=0 -c $< -o $@
+	$(CXX) $(CXXFLAGS) -DENABLE_PROFILING=0 -c $< -o $@
 
 $(MAIN_ELF): main.o $(LIB_OBJS)
 	$(CXX) -mmcu=$(MCU) $^ -o $@
