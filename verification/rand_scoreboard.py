@@ -1,6 +1,7 @@
 #!/usr/bin/env python
 
 import argparse
+from collections import defaultdict
 import math
 import random
 import struct
@@ -27,28 +28,20 @@ def is_unsupported(value):
     return ((value >> 52) & 0x7FF) == 0x7FF
 
 
-def is_bin_unsupported(value):
-    exponent = (value >> 52) & 0x7FF
-    fraction = value & ((1 << 52) - 1)
-    return exponent == 0x7FF or (exponent == 0 and fraction != 0)
-
-
 def is_zero(value):
     return (value & ((1 << 63) - 1)) == 0
 
 
-def bin_for_transaction(operand_a, operand_b, op_code):
-    unsupported_a = is_bin_unsupported(operand_a)
-    unsupported_b = is_bin_unsupported(operand_b)
-    if unsupported_a and unsupported_b:
-        return 4
-    if unsupported_a:
-        return 2
-    if unsupported_b:
-        return 3
-    if op_code == 3 and is_zero(operand_b):
-        return 5
-    return 1
+def categorize_operand(value):
+    exponent = (value >> 52) & 0x7FF
+    fraction = value & ((1 << 52) - 1)
+    sign = "-" if (value >> 63) else "+"
+    
+    if exponent == 0x7FF:
+        return "NaN" if fraction != 0 else f"{sign}Inf"
+    if exponent == 0:
+        return "Subnormal" if fraction != 0 else "Zero"
+    return "Normal"
 
 
 def expected_response(operand_a, operand_b, op_code):
@@ -93,10 +86,17 @@ def random_operand(rng, include_unsupported):
     choice = rng.random()
     if choice < 0.08:
         return 0
-    if include_unsupported and choice < 0.12:
-        return (rng.getrandbits(1) << 63) | (0x7FF << 52) | rng.getrandbits(52)
-    if include_unsupported and choice < 0.16:
-        return (rng.getrandbits(1) << 63) | rng.getrandbits(52)
+    
+    if include_unsupported:
+        # Infinity (exponent 0x7FF, fraction 0)
+        if choice < 0.10:
+            return (rng.getrandbits(1) << 63) | (0x7FF << 52)
+        # NaN (exponent 0x7FF, fraction non-zero)
+        if choice < 0.12:
+            return (rng.getrandbits(1) << 63) | (0x7FF << 52) | (rng.getrandbits(52) | 1)
+        # Subnormal (exponent 0, fraction non-zero)
+        if choice < 0.16:
+            return (rng.getrandbits(1) << 63) | (rng.getrandbits(52) | 1)
 
     exponent = rng.randint(1, 0x7FE)
     fraction = rng.getrandbits(52)
@@ -144,7 +144,13 @@ def main():
     passed = 0
     failed = 0
     failed_tests = []
-    bin_counts = [0] * 6
+    
+    bin_counts = {1: 0, 2: 0, 3: 0, 4: 0, 5: 0}
+    
+    # Detailed tracking for individual categories
+    bin_details_2 = defaultdict(int)
+    bin_details_3 = defaultdict(int)
+    bin_details_4 = defaultdict(int)
 
     print(f"Transactions: {args.count}")
     print(f"Seed: {seed}")
@@ -158,7 +164,27 @@ def main():
             op_code = rng.choice(OPERATIONS)
             operand_a = random_operand(rng, not args.no_unsupported)
             operand_b = random_operand(rng, not args.no_unsupported)
-            bin_counts[bin_for_transaction(operand_a, operand_b, op_code)] += 1
+            
+            type_a = categorize_operand(operand_a)
+            type_b = categorize_operand(operand_b)
+            
+            unsupported_a = type_a in ("+Inf", "-Inf", "NaN", "Subnormal")
+            unsupported_b = type_b in ("+Inf", "-Inf", "NaN", "Subnormal")
+            
+            if unsupported_a and unsupported_b:
+                bin_counts[4] += 1
+                bin_details_4[f"{type_a} x {type_b}"] += 1
+            elif unsupported_a:
+                bin_counts[2] += 1
+                bin_details_2[type_a] += 1
+            elif unsupported_b:
+                bin_counts[3] += 1
+                bin_details_3[type_b] += 1
+            elif op_code == 3 and type_b == "Zero":
+                bin_counts[5] += 1
+            else:
+                bin_counts[1] += 1
+                
             expected_result, expected_status = expected_response(
                 operand_a, operand_b, op_code
             )
@@ -201,7 +227,7 @@ def main():
     print("\n\n=== FloatMega328P Randomized Scoreboard ===")
     if failed == 0:
         print(r"""
- _____ _____ ____ _____   ____   _    ____ ____
+ _____ _____ ____ _____    ____   _    ____ ____ 
 |_   _| ____/ ___|_   _|  |  _ \ / \  / ___/ ___|
   | | |  _| \___ \ | |    | |_) / _ \ \___ \___ \
   | | | |___ ___) || |    |  __/ ___ \ ___) |__) |
@@ -209,7 +235,7 @@ def main():
 """)
     else:
         print(r"""
- _____ _____ ____ _____   _____ _    ___ _
+ _____ _____ ____ _____   _____ _    ___ _ 
 |_   _| ____/ ___|_   _|  |  ___/ \  |_ _| |
   | | |  _| \___ \ | |    | |_ / _ \  | || |
   | | | |___ ___) || |    |  _/ ___ \ | || |___
@@ -238,12 +264,26 @@ def main():
                 f"RESULT=0x{actual_result:016X}/0x{actual_status:02X} "
                 f"EXPECTED=0x{expected_result:016X}/0x{expected_status:02X}"
             )
+            
     print("\nBin Summary")
     print(f"Bin 1: (normal operands): {bin_counts[1]}")
+    
     print(f"Bin 2: (operand A unsupported): {bin_counts[2]}")
+    for k in ("+Inf", "-Inf", "NaN", "Subnormal"):
+        if bin_details_2[k] > 0:
+            print(f"  {k}: {bin_details_2[k]}")
+            
     print(f"Bin 3: (operand B unsupported): {bin_counts[3]}")
+    for k in ("+Inf", "-Inf", "NaN", "Subnormal"):
+        if bin_details_3[k] > 0:
+            print(f"  {k}: {bin_details_3[k]}")
+            
     print(f"Bin 4: (both operands unsupported): {bin_counts[4]}")
+    for k, v in bin_details_4.items():
+        print(f"  {k}: {v}")
+            
     print(f"Bin 5: (division by zero): {bin_counts[5]}")
+    
     raise SystemExit(1 if failed else 0)
 
 

@@ -22,6 +22,7 @@ PYTHON = python
 BENCHMARK_SCRIPT = ../verification/benchmark.py
 KALMAN_SCRIPT = ../verification/kalman.py
 STRESS_TEST_SCRIPT = ../verification/stress_test.py
+BATCH_CROSSOVER_SCRIPT = ../verification/batch_crossover.py
 NEWTON_RAPHSON_SCRIPT = ../verification/newton_raphson.py
 NEWTON_RAPHSON_BENCHMARK_SCRIPT = ../verification/newton_raphson_benchmark.py
 
@@ -49,6 +50,8 @@ BENCHMARK_ELF = benchmark.elf
 BENCHMARK_HEX = benchmark.hex
 STRESS_TEST_ELF = stress_test.elf
 STRESS_TEST_HEX = stress_test.hex
+BATCH_CROSSOVER_ELF = batch_crossover.elf
+BATCH_CROSSOVER_HEX = batch_crossover.hex
 KALMAN_ELF = kalman.elf
 KALMAN_HEX = kalman.hex
 NEWTON_RAPHSON_ELF = newton_raphson.elf
@@ -57,10 +60,10 @@ NEWTON_RAPHSON_BENCHMARK_ELF = newton_raphson_benchmark.elf
 NEWTON_RAPHSON_BENCHMARK_HEX = newton_raphson_benchmark.hex
 
 .PHONY: all build-main build-scoreboard build-rand-scoreboard \
-	build-benchmark build-kalman build-stress-test build-newton-raphson \
+	build-benchmark build-kalman build-stress-test build-batch-crossover build-newton-raphson \
 	build-newton-raphson-benchmark \
 	flash-main flash-scoreboard flash-rand-scoreboard flash-benchmark \
-	flash-kalman flash-stress-test flash-newton-raphson \
+	flash-kalman flash-stress-test flash-batch-crossover flash-newton-raphson \
 	flash-newton-raphson-benchmark monitor clean
 
 # Build the simple library-usage example by default.
@@ -80,6 +83,9 @@ build-benchmark: $(BENCHMARK_HEX)
 
 build-stress-test: $(STRESS_TEST_HEX)
 	$(SIZE) $(STRESS_TEST_ELF)
+
+build-batch-crossover: $(BATCH_CROSSOVER_HEX)
+	$(SIZE) $(BATCH_CROSSOVER_ELF)
 
 build-kalman: $(KALMAN_HEX)
 	$(SIZE) $(KALMAN_ELF)
@@ -107,6 +113,10 @@ flash-benchmark: $(BENCHMARK_HEX)
 flash-stress-test: $(STRESS_TEST_HEX)
 	$(FLASH) -U flash:w:$(STRESS_TEST_HEX):i
 	$(PYTHON) $(STRESS_TEST_SCRIPT) --port $(PORT) --baud $(MONITOR_BAUD)
+
+flash-batch-crossover: $(BATCH_CROSSOVER_HEX)
+	$(FLASH) -U flash:w:$(BATCH_CROSSOVER_HEX):i
+	$(PYTHON) $(BATCH_CROSSOVER_SCRIPT) --port $(PORT) --baud $(MONITOR_BAUD)
 
 flash-kalman: $(KALMAN_HEX)
 	$(FLASH) -U flash:w:$(KALMAN_HEX):i
@@ -144,6 +154,9 @@ $(BENCHMARK_ELF): benchmark.o $(BENCHMARK_LIB_OBJS)
 $(STRESS_TEST_ELF): stress_test.o $(BENCHMARK_LIB_OBJS)
 	$(CXX) -mmcu=$(MCU) $^ -o $@
 
+$(BATCH_CROSSOVER_ELF): batch_crossover.o $(BENCHMARK_LIB_OBJS)
+	$(CXX) -mmcu=$(MCU) $^ -o $@
+
 $(KALMAN_ELF): kalman.o $(KALMAN_LIB_OBJS)
 	$(CXX) -mmcu=$(MCU) $^ -o $@
 
@@ -168,6 +181,9 @@ $(BENCHMARK_HEX): $(BENCHMARK_ELF)
 $(STRESS_TEST_HEX): $(STRESS_TEST_ELF)
 	$(OBJCOPY) -O ihex -R .eeprom $< $@
 
+$(BATCH_CROSSOVER_HEX): $(BATCH_CROSSOVER_ELF)
+	$(OBJCOPY) -O ihex -R .eeprom $< $@
+
 $(KALMAN_HEX): $(KALMAN_ELF)
 	$(OBJCOPY) -O ihex -R .eeprom $< $@
 
@@ -190,6 +206,7 @@ clean:
 		$(RAND_SCOREBOARD_ELF) $(RAND_SCOREBOARD_HEX) \
 		$(BENCHMARK_ELF) $(BENCHMARK_HEX) \
 		stress_test.o $(STRESS_TEST_ELF) $(STRESS_TEST_HEX) \
+		batch_crossover.o $(BATCH_CROSSOVER_ELF) $(BATCH_CROSSOVER_HEX) \
 		kalman.o $(KALMAN_ELF) $(KALMAN_HEX) \
 		newton_raphson.o $(NEWTON_RAPHSON_ELF) $(NEWTON_RAPHSON_HEX) \
 		newton_raphson_benchmark.o $(NEWTON_RAPHSON_BENCHMARK_ELF) \

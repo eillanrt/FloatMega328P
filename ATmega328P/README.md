@@ -385,6 +385,7 @@ can use the COM port at a time.
 | Run randomized host-side tests | `make build-rand-scoreboard` | `make flash-rand-scoreboard` |
 | Run the arithmetic benchmark | `make build-benchmark` | `make flash-benchmark` |
 | Run the arithmetic stress test | `make build-stress-test` | `make flash-stress-test` |
+| Measure batch-size crossover | `make build-batch-crossover` | `make flash-batch-crossover` |
 | Run the Kalman benchmark | `make build-kalman` | `make flash-kalman` |
 | Run the Newton-Raphson demo | `make build-newton-raphson` | `make flash-newton-raphson` |
 | Run the batched Newton-Raphson benchmark | `make build-newton-raphson-benchmark` | `make flash-newton-raphson-benchmark` |
