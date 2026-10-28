@@ -22,9 +22,10 @@ PYTHON = python
 BENCHMARK_SCRIPT = ../verification/benchmark.py
 KALMAN_SCRIPT = ../verification/kalman.py
 STRESS_TEST_SCRIPT = ../verification/stress_test.py
-BATCH_CROSSOVER_SCRIPT = ../verification/batch_crossover.py
 NEWTON_RAPHSON_SCRIPT = ../verification/newton_raphson.py
 NEWTON_RAPHSON_BENCHMARK_SCRIPT = ../verification/newton_raphson_benchmark.py
+GAUSS_JORDAN_SCRIPT = ../verification/gauss_jordan.py
+GAUSS_JORDAN_BENCHMARK_SCRIPT = ../verification/gauss_jordan_benchmark.py
 
 CXXFLAGS = -mmcu=$(MCU) -DF_CPU=$(F_CPU) -Os -Wall -Wextra -mdouble=64 $(INCLUDES)
 
@@ -50,21 +51,25 @@ BENCHMARK_ELF = benchmark.elf
 BENCHMARK_HEX = benchmark.hex
 STRESS_TEST_ELF = stress_test.elf
 STRESS_TEST_HEX = stress_test.hex
-BATCH_CROSSOVER_ELF = batch_crossover.elf
-BATCH_CROSSOVER_HEX = batch_crossover.hex
 KALMAN_ELF = kalman.elf
 KALMAN_HEX = kalman.hex
 NEWTON_RAPHSON_ELF = newton_raphson.elf
 NEWTON_RAPHSON_HEX = newton_raphson.hex
 NEWTON_RAPHSON_BENCHMARK_ELF = newton_raphson_benchmark.elf
 NEWTON_RAPHSON_BENCHMARK_HEX = newton_raphson_benchmark.hex
+GAUSS_JORDAN_ELF = gauss_jordan.elf
+GAUSS_JORDAN_HEX = gauss_jordan.hex
+GAUSS_JORDAN_BENCHMARK_ELF = gauss_jordan_benchmark.elf
+GAUSS_JORDAN_BENCHMARK_HEX = gauss_jordan_benchmark.hex
 
 .PHONY: all build-main build-scoreboard build-rand-scoreboard \
 	build-benchmark build-kalman build-stress-test build-batch-crossover build-newton-raphson \
-	build-newton-raphson-benchmark \
+	build-newton-raphson-benchmark build-gauss-jordan \
+	build-gauss-jordan-benchmark \
 	flash-main flash-scoreboard flash-rand-scoreboard flash-benchmark \
 	flash-kalman flash-stress-test flash-batch-crossover flash-newton-raphson \
-	flash-newton-raphson-benchmark monitor clean
+	flash-newton-raphson-benchmark flash-gauss-jordan \
+	flash-gauss-jordan-benchmark monitor clean
 
 # Build the simple library-usage example by default.
 all: build-main
@@ -84,9 +89,6 @@ build-benchmark: $(BENCHMARK_HEX)
 build-stress-test: $(STRESS_TEST_HEX)
 	$(SIZE) $(STRESS_TEST_ELF)
 
-build-batch-crossover: $(BATCH_CROSSOVER_HEX)
-	$(SIZE) $(BATCH_CROSSOVER_ELF)
-
 build-kalman: $(KALMAN_HEX)
 	$(SIZE) $(KALMAN_ELF)
 
@@ -95,6 +97,12 @@ build-newton-raphson: $(NEWTON_RAPHSON_HEX)
 
 build-newton-raphson-benchmark: $(NEWTON_RAPHSON_BENCHMARK_HEX)
 	$(SIZE) $(NEWTON_RAPHSON_BENCHMARK_ELF)
+
+build-gauss-jordan: $(GAUSS_JORDAN_HEX)
+	$(SIZE) $(GAUSS_JORDAN_ELF)
+
+build-gauss-jordan-benchmark: $(GAUSS_JORDAN_BENCHMARK_HEX)
+	$(SIZE) $(GAUSS_JORDAN_BENCHMARK_ELF)
 
 # Flash the selected application; verifier targets also run their host checker.
 flash-main: $(MAIN_HEX)
@@ -114,10 +122,6 @@ flash-stress-test: $(STRESS_TEST_HEX)
 	$(FLASH) -U flash:w:$(STRESS_TEST_HEX):i
 	$(PYTHON) $(STRESS_TEST_SCRIPT) --port $(PORT) --baud $(MONITOR_BAUD)
 
-flash-batch-crossover: $(BATCH_CROSSOVER_HEX)
-	$(FLASH) -U flash:w:$(BATCH_CROSSOVER_HEX):i
-	$(PYTHON) $(BATCH_CROSSOVER_SCRIPT) --port $(PORT) --baud $(MONITOR_BAUD)
-
 flash-kalman: $(KALMAN_HEX)
 	$(FLASH) -U flash:w:$(KALMAN_HEX):i
 	$(PYTHON) $(KALMAN_SCRIPT) --port $(PORT) --baud $(MONITOR_BAUD)
@@ -129,6 +133,14 @@ flash-newton-raphson: $(NEWTON_RAPHSON_HEX)
 flash-newton-raphson-benchmark: $(NEWTON_RAPHSON_BENCHMARK_HEX)
 	$(FLASH) -U flash:w:$(NEWTON_RAPHSON_BENCHMARK_HEX):i
 	$(PYTHON) $(NEWTON_RAPHSON_BENCHMARK_SCRIPT) --port $(PORT) --baud $(MONITOR_BAUD)
+
+flash-gauss-jordan: $(GAUSS_JORDAN_HEX)
+	$(FLASH) -U flash:w:$(GAUSS_JORDAN_HEX):i
+	$(PYTHON) $(GAUSS_JORDAN_SCRIPT) --port $(PORT) --baud $(MONITOR_BAUD)
+
+flash-gauss-jordan-benchmark: $(GAUSS_JORDAN_BENCHMARK_HEX)
+	$(FLASH) -U flash:w:$(GAUSS_JORDAN_BENCHMARK_HEX):i
+	$(PYTHON) $(GAUSS_JORDAN_BENCHMARK_SCRIPT) --port $(PORT) --baud $(MONITOR_BAUD)
 
 %.o: %.cpp
 	$(CXX) $(CXXFLAGS) -c $< -o $@
@@ -154,9 +166,6 @@ $(BENCHMARK_ELF): benchmark.o $(BENCHMARK_LIB_OBJS)
 $(STRESS_TEST_ELF): stress_test.o $(BENCHMARK_LIB_OBJS)
 	$(CXX) -mmcu=$(MCU) $^ -o $@
 
-$(BATCH_CROSSOVER_ELF): batch_crossover.o $(BENCHMARK_LIB_OBJS)
-	$(CXX) -mmcu=$(MCU) $^ -o $@
-
 $(KALMAN_ELF): kalman.o $(KALMAN_LIB_OBJS)
 	$(CXX) -mmcu=$(MCU) $^ -o $@
 
@@ -164,6 +173,12 @@ $(NEWTON_RAPHSON_ELF): newton_raphson.o $(KALMAN_LIB_OBJS)
 	$(CXX) -mmcu=$(MCU) $^ -o $@
 
 $(NEWTON_RAPHSON_BENCHMARK_ELF): newton_raphson_benchmark.o $(KALMAN_LIB_OBJS)
+	$(CXX) -mmcu=$(MCU) $^ -o $@
+
+$(GAUSS_JORDAN_ELF): gauss_jordan.o $(KALMAN_LIB_OBJS)
+	$(CXX) -mmcu=$(MCU) $^ -o $@
+
+$(GAUSS_JORDAN_BENCHMARK_ELF): gauss_jordan_benchmark.o $(KALMAN_LIB_OBJS)
 	$(CXX) -mmcu=$(MCU) $^ -o $@
 
 $(MAIN_HEX): $(MAIN_ELF)
@@ -181,9 +196,6 @@ $(BENCHMARK_HEX): $(BENCHMARK_ELF)
 $(STRESS_TEST_HEX): $(STRESS_TEST_ELF)
 	$(OBJCOPY) -O ihex -R .eeprom $< $@
 
-$(BATCH_CROSSOVER_HEX): $(BATCH_CROSSOVER_ELF)
-	$(OBJCOPY) -O ihex -R .eeprom $< $@
-
 $(KALMAN_HEX): $(KALMAN_ELF)
 	$(OBJCOPY) -O ihex -R .eeprom $< $@
 
@@ -191,6 +203,12 @@ $(NEWTON_RAPHSON_HEX): $(NEWTON_RAPHSON_ELF)
 	$(OBJCOPY) -O ihex -R .eeprom $< $@
 
 $(NEWTON_RAPHSON_BENCHMARK_HEX): $(NEWTON_RAPHSON_BENCHMARK_ELF)
+	$(OBJCOPY) -O ihex -R .eeprom $< $@
+
+$(GAUSS_JORDAN_HEX): $(GAUSS_JORDAN_ELF)
+	$(OBJCOPY) -O ihex -R .eeprom $< $@
+
+$(GAUSS_JORDAN_BENCHMARK_HEX): $(GAUSS_JORDAN_BENCHMARK_ELF)
 	$(OBJCOPY) -O ihex -R .eeprom $< $@
 
 # Read serial output using Python's built-in serial monitor
@@ -206,8 +224,10 @@ clean:
 		$(RAND_SCOREBOARD_ELF) $(RAND_SCOREBOARD_HEX) \
 		$(BENCHMARK_ELF) $(BENCHMARK_HEX) \
 		stress_test.o $(STRESS_TEST_ELF) $(STRESS_TEST_HEX) \
-		batch_crossover.o $(BATCH_CROSSOVER_ELF) $(BATCH_CROSSOVER_HEX) \
 		kalman.o $(KALMAN_ELF) $(KALMAN_HEX) \
 		newton_raphson.o $(NEWTON_RAPHSON_ELF) $(NEWTON_RAPHSON_HEX) \
 		newton_raphson_benchmark.o $(NEWTON_RAPHSON_BENCHMARK_ELF) \
-		$(NEWTON_RAPHSON_BENCHMARK_HEX)
+		$(NEWTON_RAPHSON_BENCHMARK_HEX) \
+		gauss_jordan.o $(GAUSS_JORDAN_ELF) $(GAUSS_JORDAN_HEX) \
+		gauss_jordan_benchmark.o $(GAUSS_JORDAN_BENCHMARK_ELF) \
+		$(GAUSS_JORDAN_BENCHMARK_HEX)
