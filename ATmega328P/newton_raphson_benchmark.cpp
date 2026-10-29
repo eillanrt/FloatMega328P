@@ -26,7 +26,7 @@
 #define MAX_BATCH 16
 #endif
 #ifndef REPEATS
-#define REPEATS 20   // every case is timed REPEATS times and averaged
+#define REPEATS 128   // every case is timed REPEATS times and averaged
 #endif
 
 static const uint8_t ITERATIONS = 6;

@@ -3,6 +3,7 @@ F_CPU = 16000000UL
 
 # Arduino Uno bootloader settings
 PROGRAMMER = arduino
+# PROGRAMMER = usbasp
 BAUD ?= 115200
 # Update PORT to match your system (e.g., COM3 on Windows, /dev/ttyUSB0 or /dev/ttyACM0 on Linux)
 PORT ?= COM9

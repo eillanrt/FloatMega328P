@@ -23,10 +23,10 @@
 
 // Largest batch sent to the FPGA. 8 is known to work (Newton-Raphson benchmark).
 #ifndef MAX_BATCH
-#define MAX_BATCH 8
+#define MAX_BATCH 20
 #endif
 #ifndef REPEATS
-#define REPEATS 3   // every solve is timed REPEATS times and averaged
+#define REPEATS 100   // every solve is timed REPEATS times and averaged
 #endif
 
 static const uint8_t MAX_N = 10;
