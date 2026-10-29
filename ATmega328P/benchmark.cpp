@@ -6,16 +6,10 @@
 #include "lib/Timer/Timer.hpp"
 #include "lib/UART/UART.hpp"
 
-// Define test MAX_BATCH (Start test at 46)
-#define MAX_BATCH 42
-#define BENCHMARK_ITERATIONS (MAX_BATCH * 2)
+#define MAX_BATCH 46
+#define BENCHMARK_ITERATIONS 92
 #define MEASUREMENT_ROUNDS 5
 
-// --- FAULT INJECTION: 104-byte SRAM Padding ---
-// 104 bytes = exactly 4 batch items worth of SRAM (26 bytes * 4 = 104 bytes)
-volatile uint8_t pad[104];
-
-// Static allocations in BSS memory
 static uint64_t a_arr[MAX_BATCH];
 static uint64_t b_arr[MAX_BATCH];
 static uint64_t r_arr[MAX_BATCH];
@@ -34,34 +28,34 @@ static uint64_t double_to_bits(double value) {
 
 static uint32_t median5(uint32_t values[MEASUREMENT_ROUNDS]) {
     for (uint8_t i = 1; i < MEASUREMENT_ROUNDS; ++i) {
-        uint32_t value = values[i];
-        uint8_t j = i;
-        while (j > 0 && values[j - 1] > value) {
-            values[j] = values[j - 1];
+        uint32_t key = values[i];
+        int8_t j = i - 1;
+        while (j >= 0 && values[j] > key) {
+            values[j + 1] = values[j];
             --j;
         }
-        values[j] = value;
+        values[j + 1] = key;
     }
     return values[MEASUREMENT_ROUNDS / 2];
 }
 
 int main(void) {
-    // Force volatile writes to prevent compiler dead-code elimination
-    pad[0] = 1;
-    pad[103] = 1;
-
-    // Boot wait for FPGA coprocessor
     _delay_ms(8000);
     
     FloatMega328P_Host fpu;
     fpu.init();
 
-    volatile double native_result[4] = {0};
+    double native_result[4] = {0};
     uint64_t seq_result[4] = {0};
     uint64_t batch_result[4] = {0};
 
-    volatile double native_a = 6.0;
-    volatile double native_b = 3.0;
+    // Non-volatile operands to enable register execution
+    double native_a = 6.0;
+    double native_b = 3.0;
+    
+    // Inline assembly barrier prevents compile-time constant folding
+    asm volatile("" : "+r"(native_a), "+r"(native_b));
+
     const uint64_t offload_a = 0x4018000000000000ULL;
     const uint64_t offload_b = 0x4008000000000000ULL;
 
@@ -93,6 +87,7 @@ int main(void) {
             } else if (op == 3) {
                 for (uint16_t index = 0; index < BENCHMARK_ITERATIONS; ++index) native_result[3] = native_a / native_b;
             }
+            asm volatile("" : "+m"(native_result[op]));
             native_samples[op][round] = Timer::micros() - start;
         }
 
@@ -151,10 +146,5 @@ int main(void) {
     }
     UART::print("\r\nBENCHMARK_END\r\n");
 
-    while (1) {
-        // Anti-optimization read check
-        if (pad[0] == 0) {
-            pad[103] = 0;
-        }
-    }
+    while (1) {}
 }

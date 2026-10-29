@@ -129,11 +129,11 @@ def main():
     print("\n=== FloatMega328P Newton-Raphson Scaling Benchmark ===")
     print(f"Square roots of 2..10, {iterations} iterations each, x_next = 0.5*x + (t/2)/x; "
           f"batch limit {header.get('BATCH_LIMIT', '?')} ops, "
-          f"{header.get('REPEATS', '?')} timed repeats averaged")
+          f"{header.get('REPEATS', '?')} timed repeats, median reported")
     print("FPGA paths: seq = one call per op; hybrid = mul/div batched, adds single; "
           "batch = everything batched")
 
-    print("\nTiming (average per run)")
+    print("\nTiming (median per run)")
     print("Values |  Ops | FPGA calls seq/hyb/batch | Native (us) | Seq (us) | Hybrid (us) | "
           "Batch (us) | seq/nat | hyb/nat | batch/nat | batch/seq")
     print("-------+------+--------------------------+-------------+----------+-------------+"

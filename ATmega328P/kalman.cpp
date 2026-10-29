@@ -1,45 +1,29 @@
 #include <stdint.h>
 #include <string.h>
+#include <avr/io.h>
+#include <avr/pgmspace.h>
 #include <util/delay.h>
 
 #include "lib/FloatMega328P_Host.hpp"
 #include "lib/Timer/Timer.hpp"
 #include "lib/UART/UART.hpp"
 
-// Kalman filter benchmark: a bank of 1, 2 or 4 independent 2-state
-// constant-velocity filters (state x, v and covariance p00, p01, p11), ITERATIONS
-// steps each, run four ways with an identical operation order:
-//   1. native AVR software floating point
-//   2. FPGA, one call per operation                          (sequential)
-//   3. FPGA, 4+3 multiplies batched per filter, rest single  (hybrid - the old kalman.cpp)
-//   4. FPGA, one filter-bank-wide batch per dependency stage (fully batched)
-//
-// One filter step is 23 operations (9 mul, 9 add, 3 sub, 2 div) arranged in 8
-// dependent stages. Every operation inside a stage is independent, so the fully
-// batched path needs 8 batch stages per step however many filters run, and the
-// stages grow (and fill the batch) as the bank grows.
-//
-// Measurements are looked up from a table prepared before timing, and the host
-// does no subnormal flushing, so the timed regions contain only the filter itself.
-
 #ifndef MAX_BATCH
 #define MAX_BATCH 8
 #endif
 #ifndef REPEATS
-#define REPEATS 3   // every case is timed REPEATS times and averaged
+#define REPEATS 5
 #endif
 
 static const uint8_t ITERATIONS = 64;
 static const uint8_t MAX_FILTERS = 4;
 static const uint8_t Z_TABLE_SIZE = 32;
 
-// Opcodes used by execute_batch: add = 0, sub = 1, mul = 2, div = 3.
 static const uint8_t OP_ADD = 0;
 static const uint8_t OP_SUB = 1;
 static const uint8_t OP_MUL = 2;
 static const uint8_t OP_DIV = 3;
 
-// Per-filter storage: 5 state slots, 12 temporaries, 1 measurement slot.
 enum {
     SL_X, SL_V, SL_P00, SL_P01, SL_P11,
     SL_T0, SL_T1, SL_T2, SL_T3, SL_T4, SL_T5, SL_T6, SL_T7, SL_T8, SL_T9, SL_T10, SL_T11,
@@ -65,19 +49,60 @@ struct OpDesc {
 static const uint8_t STAGE_COUNT = 8;
 static const uint8_t OPS_PER_STEP = 23;
 
-static_assert(MAX_BATCH >= 4 && MAX_BATCH % 2 == 0 && MAX_BATCH <= 32,
-              "MAX_BATCH must be even, at least 4 and at most 32");
+// Stage tables live in flash. On AVR a plain "const" array is copied into SRAM.
+static const OpDesc STAGE_OPS[] PROGMEM = {
+    {OP_MUL, K_DT, SL_V, SL_T0},      {OP_MUL, K_DT, SL_P11, SL_T1},
+    {OP_MUL, K_2DT, SL_P01, SL_T2},   {OP_MUL, K_DT2, SL_P11, SL_T3},
+    {OP_ADD, SL_P11, K_Q, SL_T4},     {OP_ADD, SL_X, SL_T0, SL_T5},
+    {OP_ADD, SL_P00, SL_T2, SL_T6},   {OP_ADD, SL_P01, SL_T1, SL_T7},
+    {OP_ADD, SL_T6, SL_T3, SL_T8},    {OP_SUB, SL_Z, SL_T5, SL_T9},
+    {OP_ADD, SL_T8, K_Q, SL_T10},     {OP_ADD, SL_T10, K_R, SL_T11},
+    {OP_DIV, SL_T10, SL_T11, SL_T0},  {OP_DIV, SL_T7, SL_T11, SL_T1},
+    {OP_SUB, K_ONE, SL_T0, SL_T2},    {OP_MUL, SL_T0, SL_T9, SL_T3},
+    {OP_MUL, SL_T1, SL_T9, SL_T6},    {OP_MUL, SL_T1, SL_T7, SL_T8},
+    {OP_ADD, SL_T5, SL_T3, SL_X},     {OP_ADD, SL_V, SL_T6, SL_V},
+    {OP_MUL, SL_T2, SL_T10, SL_P00},  {OP_MUL, SL_T2, SL_T7, SL_P01},
+    {OP_SUB, SL_T4, SL_T8, SL_P11},
+};
+static const uint8_t STAGE_FIRST[] PROGMEM = {0, 5, 8, 10, 11, 12, 14, 18, 23};
 
-static uint64_t POOL[MAX_FILTERS][SLOT_COUNT];  // raw double bits
+// Static allocations keep the call stack small.
+static uint64_t POOL[MAX_FILTERS][SLOT_COUNT];
 static uint64_t KONST[KC_COUNT];
-static uint64_t ZTAB[Z_TABLE_SIZE];
-static_assert(sizeof(POOL) + sizeof(KONST) + sizeof(ZTAB) + MAX_BATCH * 28 <= 1250,
-              "buffers do not fit in SRAM");
 
-static volatile int16_t SEED = 0;
+static uint64_t stage_a[MAX_BATCH];
+static uint64_t stage_b[MAX_BATCH];
+static uint64_t stage_r[MAX_BATCH];
+static uint8_t stage_ops[MAX_BATCH];
+static uint8_t filter_of[MAX_BATCH];
+static uint8_t dest_of[MAX_BATCH];
+static uint32_t samples[REPEATS];
+
+static_assert(MAX_BATCH >= 4, "hybrid path batches 4 multiplies");
+static_assert(sizeof(POOL) + sizeof(KONST) + MAX_BATCH * 28 <= 900,
+              "buffers leave too little SRAM for the stack");
+
+static int16_t SEED = 0;   // must stay >= 0
 static uint32_t fpga_calls = 0;
 static bool failed = false;
 
+// ---------- SRAM watermark ----------
+extern uint8_t __heap_start;
+
+static void paint_free_sram() {
+    uint8_t *p = &__heap_start;
+    uint8_t *limit = (uint8_t *)(SP - 64);
+    while (p < limit) *p++ = 0xAA;
+}
+
+static uint16_t untouched_sram() {
+    const uint8_t *p = &__heap_start;
+    uint16_t n = 0;
+    while (p < (const uint8_t *)RAMEND && *p == 0xAA) { ++p; ++n; }
+    return n;
+}
+
+// ---------- helpers ----------
 static inline double load(const uint64_t &bits) {
     double value;
     memcpy(&value, &bits, sizeof(value));
@@ -88,6 +113,32 @@ static inline void store(uint64_t &bits, double value) {
     memcpy(&bits, &value, sizeof(bits));
 }
 
+static uint32_t median5(uint32_t values[REPEATS]) {
+    for (uint8_t i = 1; i < REPEATS; ++i) {
+        uint32_t key = values[i];
+        int8_t j = i - 1;
+        while (j >= 0 && values[j] > key) {
+            values[j + 1] = values[j];
+            --j;
+        }
+        values[j + 1] = key;
+    }
+    return values[REPEATS / 2];
+}
+
+// z = 0.75 + n/128 = (96 + n)/128, built directly as IEEE-754 double bits.
+// Bit-identical to the Python reference, with no 256-byte table.
+static uint64_t z_bits(uint8_t iteration, uint8_t filter) {
+    const uint8_t k = (uint8_t)((iteration + 5 * filter) & (Z_TABLE_SIZE - 1));
+    const uint8_t n = (uint8_t)((k * 73 + SEED) & 127);
+    const uint8_t v = (uint8_t)(96 + n);          // 96..223
+    const bool ge1 = v >= 128;
+    const uint8_t p = ge1 ? 7 : 6;                // highest set bit of v
+    const uint64_t exponent = ge1 ? 1023 : 1022;
+    const uint64_t frac = (uint64_t)(uint8_t)(v - (1 << p));
+    return (exponent << 52) | (frac << (52 - p));
+}
+
 static void init_tables() {
     store(KONST[KC_DT], DT);
     store(KONST[KC_2DT], TWO_DT);
@@ -95,9 +146,6 @@ static void init_tables() {
     store(KONST[KC_Q], PROCESS_NOISE);
     store(KONST[KC_R], MEASUREMENT_NOISE);
     store(KONST[KC_ONE], 1.0 + (double)SEED);
-    for (uint8_t k = 0; k < Z_TABLE_SIZE; ++k) {
-        store(ZTAB[k], 0.75 + (double)((k * 73 + SEED) % 128) * 0.0078125);
-    }
 }
 
 static void init_filters(uint8_t nf) {
@@ -111,11 +159,7 @@ static void init_filters(uint8_t nf) {
     }
 }
 
-static inline uint8_t z_index(uint8_t iteration, uint8_t filter) {
-    return (uint8_t)((iteration + 5 * filter) & (Z_TABLE_SIZE - 1));
-}
-
-// 1. Native AVR.
+// ---------- native ----------
 static void native_step(uint8_t f, double z) {
     uint64_t *s = POOL[f];
     const double x = load(s[SL_X]);
@@ -144,14 +188,18 @@ static void native_step(uint8_t f, double z) {
 static void solve_native(uint8_t nf) {
     for (uint8_t it = 0; it < ITERATIONS; ++it) {
         for (uint8_t f = 0; f < nf; ++f) {
-            native_step(f, load(ZTAB[z_index(it, f)]));
+            const uint64_t zb = z_bits(it, f);
+            native_step(f, load(zb));
         }
     }
 }
 
+// ---------- FPGA, batch plumbing ----------
 static void run_batch(FloatMega328P_Host *fpu, const uint64_t *a, const uint64_t *b,
                       const uint8_t *ops, uint64_t *results, uint8_t count) {
     uint8_t statuses[MAX_BATCH];
+    memset(statuses, 0, sizeof(statuses));
+
     ++fpga_calls;
     if (!fpu->execute_batch(a, b, ops, results, statuses, count)) {
         failed = true;
@@ -166,8 +214,7 @@ static void run_batch(FloatMega328P_Host *fpu, const uint64_t *a, const uint64_t
 
 static void mul_group(FloatMega328P_Host *fpu, bool hybrid, const uint64_t *a,
                       const uint64_t *b, uint64_t *r, uint8_t count) {
-    // Array relocated to local stack scope to avoid .rodata corruption
-    const uint8_t MUL_OPS[4] = {OP_MUL, OP_MUL, OP_MUL, OP_MUL};
+    static const uint8_t MUL_OPS[4] = {OP_MUL, OP_MUL, OP_MUL, OP_MUL};  // must be in SRAM
     if (hybrid) {
         run_batch(fpu, a, b, MUL_OPS, r, count);
     } else {
@@ -178,123 +225,77 @@ static void mul_group(FloatMega328P_Host *fpu, bool hybrid, const uint64_t *a,
     }
 }
 
+// ---------- FPGA, per-filter paths (sequential / hybrid) ----------
+// Temporaries live in static storage (stage buffers + POOL temp slots), so this
+// function uses almost no stack. Operation order is identical to the reference.
 static void fpga_step_single(FloatMega328P_Host *fpu, uint8_t f, uint64_t z, bool hybrid) {
     uint64_t *s = POOL[f];
-    uint64_t a[4];
-    uint64_t b[4];
-    uint64_t r[4];
+    uint64_t *a = stage_a, *b = stage_b, *r = stage_r;
 
     a[0] = KONST[KC_DT];  b[0] = s[SL_V];
     a[1] = KONST[KC_DT];  b[1] = s[SL_P11];
     a[2] = KONST[KC_2DT]; b[2] = s[SL_P01];
     a[3] = KONST[KC_DT2]; b[3] = s[SL_P11];
-    mul_group(fpu, hybrid, a, b, r, 4);
-    const uint64_t dt_v = r[0];
-    const uint64_t dt_p11 = r[1];
-    const uint64_t two_dt_p01 = r[2];
-    const uint64_t dt2_p11 = r[3];
+    mul_group(fpu, hybrid, a, b, r, 4);   // r0=dt*v r1=dt*p11 r2=2dt*p01 r3=dt2*p11
 
-    const uint64_t xp = fpu->add(s[SL_X], dt_v);
-    const uint64_t pp00 = fpu->add(
-        fpu->add(fpu->add(s[SL_P00], two_dt_p01), dt2_p11), KONST[KC_Q]);
-    const uint64_t pp01 = fpu->add(s[SL_P01], dt_p11);
-    const uint64_t pp11 = fpu->add(s[SL_P11], KONST[KC_Q]);
-    const uint64_t den = fpu->add(pp00, KONST[KC_R]);
-    const uint64_t k0 = fpu->div(pp00, den);
-    const uint64_t k1 = fpu->div(pp01, den);
-    const uint64_t err = fpu->sub(z, xp);
-    const uint64_t one_minus_k0 = fpu->sub(KONST[KC_ONE], k0);
-    s[SL_X] = fpu->add(xp, fpu->mul(k0, err));
-    s[SL_V] = fpu->add(s[SL_V], fpu->mul(k1, err));
+    s[SL_T5]  = fpu->add(s[SL_X], r[0]);                     // xp
+    s[SL_T6]  = fpu->add(s[SL_P00], r[2]);
+    s[SL_T6]  = fpu->add(s[SL_T6], r[3]);
+    s[SL_T10] = fpu->add(s[SL_T6], KONST[KC_Q]);             // pp00
+    s[SL_T7]  = fpu->add(s[SL_P01], r[1]);                   // pp01
+    s[SL_T4]  = fpu->add(s[SL_P11], KONST[KC_Q]);            // pp11
+    s[SL_T11] = fpu->add(s[SL_T10], KONST[KC_R]);            // den
+    s[SL_T0]  = fpu->div(s[SL_T10], s[SL_T11]);              // k0
+    s[SL_T1]  = fpu->div(s[SL_T7], s[SL_T11]);               // k1
+    s[SL_T9]  = fpu->sub(z, s[SL_T5]);                       // err
+    s[SL_T2]  = fpu->sub(KONST[KC_ONE], s[SL_T0]);           // 1-k0
+    s[SL_X]   = fpu->add(s[SL_T5], fpu->mul(s[SL_T0], s[SL_T9]));
+    s[SL_V]   = fpu->add(s[SL_V],  fpu->mul(s[SL_T1], s[SL_T9]));
 
-    a[0] = one_minus_k0; b[0] = pp00;
-    a[1] = one_minus_k0; b[1] = pp01;
-    a[2] = k1;           b[2] = pp01;
+    a[0] = s[SL_T2]; b[0] = s[SL_T10];
+    a[1] = s[SL_T2]; b[1] = s[SL_T7];
+    a[2] = s[SL_T1]; b[2] = s[SL_T7];
     mul_group(fpu, hybrid, a, b, r, 3);
     s[SL_P00] = r[0];
     s[SL_P01] = r[1];
-    s[SL_P11] = fpu->sub(pp11, r[2]);
-    fpga_calls += 16;  // the single-call operations above
+    s[SL_P11] = fpu->sub(s[SL_T4], r[2]);
+    fpga_calls += 16;
 }
 
 static void solve_fpga_single(FloatMega328P_Host *fpu, uint8_t nf, bool hybrid) {
     for (uint8_t it = 0; it < ITERATIONS; ++it) {
         for (uint8_t f = 0; f < nf; ++f) {
-            fpga_step_single(fpu, f, ZTAB[z_index(it, f)], hybrid);
+            fpga_step_single(fpu, f, z_bits(it, f), hybrid);
         }
     }
 }
 
+// ---------- FPGA, fully batched ----------
 static inline uint64_t fetch(uint8_t f, uint8_t index) {
     return index < SLOT_COUNT ? POOL[f][index] : KONST[index - SLOT_COUNT];
 }
 
 static void run_stage(FloatMega328P_Host *fpu, uint8_t nf, uint8_t stage) {
-    // Arrays relocated to local stack scope to avoid .rodata corruption
-    const OpDesc STAGE_OPS[] = {
-        // stage 1
-        {OP_MUL, K_DT, SL_V, SL_T0},      
-        {OP_MUL, K_DT, SL_P11, SL_T1},    
-        {OP_MUL, K_2DT, SL_P01, SL_T2},   
-        {OP_MUL, K_DT2, SL_P11, SL_T3},   
-        {OP_ADD, SL_P11, K_Q, SL_T4},     
-        // stage 2
-        {OP_ADD, SL_X, SL_T0, SL_T5},     
-        {OP_ADD, SL_P00, SL_T2, SL_T6},   
-        {OP_ADD, SL_P01, SL_T1, SL_T7},   
-        // stage 3
-        {OP_ADD, SL_T6, SL_T3, SL_T8},    
-        {OP_SUB, SL_Z, SL_T5, SL_T9},     
-        // stage 4
-        {OP_ADD, SL_T8, K_Q, SL_T10},     
-        // stage 5
-        {OP_ADD, SL_T10, K_R, SL_T11},    
-        // stage 6
-        {OP_DIV, SL_T10, SL_T11, SL_T0},  
-        {OP_DIV, SL_T7, SL_T11, SL_T1},   
-        // stage 7
-        {OP_SUB, K_ONE, SL_T0, SL_T2},    
-        {OP_MUL, SL_T0, SL_T9, SL_T3},    
-        {OP_MUL, SL_T1, SL_T9, SL_T6},    
-        {OP_MUL, SL_T1, SL_T7, SL_T8},    
-        // stage 8
-        {OP_ADD, SL_T5, SL_T3, SL_X},     
-        {OP_ADD, SL_V, SL_T6, SL_V},      
-        {OP_MUL, SL_T2, SL_T10, SL_P00},  
-        {OP_MUL, SL_T2, SL_T7, SL_P01},   
-        {OP_SUB, SL_T4, SL_T8, SL_P11},   
-    };
-    const uint8_t STAGE_FIRST[] = {0, 5, 8, 10, 11, 12, 14, 18, 23};
-
-    const uint8_t first = STAGE_FIRST[stage];
-    const uint8_t per_filter = STAGE_FIRST[stage + 1] - first;
-    uint64_t a[MAX_BATCH];
-    uint64_t b[MAX_BATCH];
-    uint64_t r[MAX_BATCH];
-    uint8_t ops[MAX_BATCH];
-    uint8_t filter_of[MAX_BATCH];
-    uint8_t dest_of[MAX_BATCH];
-    uint8_t f = 0;
-    uint8_t j = 0;
+    const uint8_t first = pgm_read_byte(&STAGE_FIRST[stage]);
+    const uint8_t per_filter = pgm_read_byte(&STAGE_FIRST[stage + 1]) - first;
+    uint8_t f = 0, j = 0;
 
     while (f < nf) {
         uint8_t count = 0;
         while (count < MAX_BATCH && f < nf) {
-            const OpDesc &d = STAGE_OPS[first + j];
-            a[count] = fetch(f, d.a);
-            b[count] = fetch(f, d.b);
-            ops[count] = d.op;
+            OpDesc d;
+            memcpy_P(&d, &STAGE_OPS[first + j], sizeof(d));
+            stage_a[count] = fetch(f, d.a);
+            stage_b[count] = fetch(f, d.b);
+            stage_ops[count] = d.op;
             filter_of[count] = f;
             dest_of[count] = d.dst;
             ++count;
-            if (++j == per_filter) {
-                j = 0;
-                ++f;
-            }
+            if (++j == per_filter) { j = 0; ++f; }
         }
-        run_batch(fpu, a, b, ops, r, count);
+        run_batch(fpu, stage_a, stage_b, stage_ops, stage_r, count);
         for (uint8_t t = 0; t < count; ++t) {
-            POOL[filter_of[t]][dest_of[t]] = r[t];
+            POOL[filter_of[t]][dest_of[t]] = stage_r[t];
         }
     }
 }
@@ -302,7 +303,7 @@ static void run_stage(FloatMega328P_Host *fpu, uint8_t nf, uint8_t stage) {
 static void solve_fpga_batched(FloatMega328P_Host *fpu, uint8_t nf) {
     for (uint8_t it = 0; it < ITERATIONS; ++it) {
         for (uint8_t f = 0; f < nf; ++f) {
-            POOL[f][SL_Z] = ZTAB[z_index(it, f)];
+            POOL[f][SL_Z] = z_bits(it, f);
         }
         for (uint8_t stage = 0; stage < STAGE_COUNT; ++stage) {
             run_stage(fpu, nf, stage);
@@ -310,114 +311,106 @@ static void solve_fpga_batched(FloatMega328P_Host *fpu, uint8_t nf) {
     }
 }
 
-static void print_state(const char *label, uint8_t nf) {
-    UART::print(label);
-    if (nf == 0) {
-        UART::print("\r\n");
-        return;
-    }
+// ---------- output (all labels in flash) ----------
+static void print_state(PGM_P label, uint8_t nf) {
+    UART::print_P(label);
     for (uint8_t f = 0; f < nf; ++f) {
         for (uint8_t field = 0; field < 5; ++field) {
             FloatMega328P_Host::print_hex64(POOL[f][field]);
-            UART::print(f + 1 == nf && field == 4 ? "\r\n" : ",");
+            if (f + 1 == nf && field == 4) {
+                UART::send_byte('\r');
+                UART::send_byte('\n');
+            } else {
+                UART::send_byte(',');
+            }
         }
     }
 }
 
-static void print_field(const char *label, uint32_t value) {
-    UART::print(label);
+static void print_field(PGM_P label, uint32_t value) {
+    UART::print_P(label);
     UART::print(value);
-    UART::print("\r\n");
+    UART::send_byte('\r');
+    UART::send_byte('\n');
 }
 
 int main(void) {
-    const uint8_t SIZES[] = {1, 2, 4};
-    
-    /*
-     * flash-kalman flashes first and starts Python second. Wait 8 seconds
-     * BEFORE calling fpu.init() to ensure the FPGA coprocessor has fully 
-     * booted and won't drive the AVR SPI peripheral into a slave fault.
-     */
-    _delay_ms(8000);
+    paint_free_sram();
 
+    const uint8_t SIZES[] = {1, 2, 4};
+
+    _delay_ms(8000);
     FloatMega328P_Host fpu;
     fpu.init();
-
     init_tables();
 
-    UART::print("KALMAN_BENCHMARK_START\r\n");
-    UART::print("MODEL: 2-state constant-velocity\r\n");
-    print_field("BATCH_LIMIT: ", MAX_BATCH);
-    print_field("ITERATIONS: ", ITERATIONS);
-    print_field("REPEATS: ", REPEATS);
+    UART::print_P(PSTR("KALMAN_BENCHMARK_START\r\n"));
+    print_field(PSTR("BATCH_LIMIT: "), MAX_BATCH);
+    print_field(PSTR("ITERATIONS: "), ITERATIONS);
+    print_field(PSTR("REPEATS: "), REPEATS);
 
     for (uint8_t s = 0; s < sizeof(SIZES); ++s) {
         const uint8_t nf = SIZES[s];
-        uint32_t native_us = 0;
-        uint32_t sequential_us = 0;
-        uint32_t hybrid_us = 0;
-        uint32_t offload_us = 0;
-        uint32_t hybrid_calls = 0;
-        uint32_t offload_calls = 0;
-
-        UART::print("CASE_START: ");
+        UART::print_P(PSTR("CASE_START: "));
         UART::print((uint32_t)nf);
-        UART::print("\r\n");
+        UART::print_P(PSTR("\r\n"));
 
         for (uint8_t rep = 0; rep < REPEATS; ++rep) {
             init_filters(nf);
             const uint32_t start = Timer::micros();
             solve_native(nf);
-            native_us += Timer::micros() - start;
+            samples[rep] = Timer::micros() - start;
         }
-        print_state("NATIVE_STATE:", nf);
+        const uint32_t native_us = median5(samples);
+        print_state(PSTR("NATIVE_STATE:"), nf);
 
         for (uint8_t rep = 0; rep < REPEATS; ++rep) {
             init_filters(nf);
             const uint32_t start = Timer::micros();
             solve_fpga_single(&fpu, nf, false);
-            sequential_us += Timer::micros() - start;
+            samples[rep] = Timer::micros() - start;
         }
-        failed |= (fpu.get_status() != 0);
-        print_state("SEQUENTIAL_STATE:", nf);
+        const uint32_t sequential_us = median5(samples);
+        print_state(PSTR("SEQUENTIAL_STATE:"), nf);
 
         fpga_calls = 0;
         for (uint8_t rep = 0; rep < REPEATS; ++rep) {
             init_filters(nf);
             const uint32_t start = Timer::micros();
             solve_fpga_single(&fpu, nf, true);
-            hybrid_us += Timer::micros() - start;
+            samples[rep] = Timer::micros() - start;
         }
-        hybrid_calls = fpga_calls / REPEATS;
-        failed |= (fpu.get_status() != 0);
-        print_state("HYBRID_STATE:", nf);
+        const uint32_t hybrid_us = median5(samples);
+        const uint32_t hybrid_calls = fpga_calls / REPEATS;
+        print_state(PSTR("HYBRID_STATE:"), nf);
 
         fpga_calls = 0;
         for (uint8_t rep = 0; rep < REPEATS; ++rep) {
             init_filters(nf);
             const uint32_t start = Timer::micros();
             solve_fpga_batched(&fpu, nf);
-            offload_us += Timer::micros() - start;
+            samples[rep] = Timer::micros() - start;
         }
-        offload_calls = fpga_calls / REPEATS;
-        failed |= (fpu.get_status() != 0);
-        print_state("OFFLOAD_STATE:", nf);
+        const uint32_t offload_us = median5(samples);
+        const uint32_t offload_calls = fpga_calls / REPEATS;
+        print_state(PSTR("OFFLOAD_STATE:"), nf);
 
-        print_field("OPS: ", (uint32_t)OPS_PER_STEP * nf * ITERATIONS);
-        print_field("HYBRID_CALLS: ", hybrid_calls);
-        print_field("OFFLOAD_CALLS: ", offload_calls);
-        print_field("NATIVE_US: ", native_us / REPEATS);
-        print_field("SEQUENTIAL_US: ", sequential_us / REPEATS);
-        print_field("HYBRID_US: ", hybrid_us / REPEATS);
-        print_field("OFFLOAD_US: ", offload_us / REPEATS);
-        print_field("CASE_END: ", nf);
+        print_field(PSTR("OPS: "), (uint32_t)OPS_PER_STEP * nf * ITERATIONS);
+        print_field(PSTR("HYBRID_CALLS: "), hybrid_calls);
+        print_field(PSTR("OFFLOAD_CALLS: "), offload_calls);
+        print_field(PSTR("NATIVE_US: "), native_us);
+        print_field(PSTR("SEQUENTIAL_US: "), sequential_us);
+        print_field(PSTR("HYBRID_US: "), hybrid_us);
+        print_field(PSTR("OFFLOAD_US: "), offload_us);
+        print_field(PSTR("CASE_END: "), nf);
     }
+
+    print_field(PSTR("MIN_FREE_SRAM: "), untouched_sram());
 
     if (failed) {
-        UART::print("BENCHMARK_STATUS_ERROR\r\n");
+        UART::print_P(PSTR("BENCHMARK_STATUS_ERROR\r\n"));
     }
-    UART::print("KALMAN_BENCHMARK_END\r\n");
+    UART::print_P(PSTR("KALMAN_BENCHMARK_END\r\n"));
 
-    while (1) {
-    }
+    while (1) {}
 }

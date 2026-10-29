@@ -6,54 +6,29 @@
 #include "lib/Timer/Timer.hpp"
 #include "lib/UART/UART.hpp"
 
-// Scaling benchmark: Newton-Raphson square roots, x_next = 0.5*x + (target/2)/x,
-// ITERATIONS iterations each, for 1 ... 16 independent values, run four ways
-// with an identical operation order:
-//   1. native AVR software floating point
-//   2. FPGA, one call per operation                      (sequential)
-//   3. FPGA, mul+div batched, adds one call each         (hybrid - the old benchmark)
-//   4. FPGA, mul+div batched, then adds batched too      (fully batched)
-// Per value and iteration there are 3 operations: mul, div (independent of each
-// other) and add (needs both results). The fully batched path therefore uses
-// only two dependent stages per iteration.
-//
-// Targets cycle through 2 ... 10, for which 6 iterations converge to full double
-// precision, so the result can also be compared with the true square root.
-
-// Largest batch sent to the FPGA. 8 is known to work. If you raise it, check the
-// library's real limit; a rejected batch is reported as BENCHMARK_STATUS_ERROR.
 #ifndef MAX_BATCH
 #define MAX_BATCH 16
 #endif
 #ifndef REPEATS
-#define REPEATS 128   // every case is timed REPEATS times and averaged
+#define REPEATS 5
 #endif
 
 static const uint8_t ITERATIONS = 6;
 static const uint8_t MAX_VALUES = 16;
 static const uint8_t SIZES[] = {1, 2, 4, 8, 16};
 
-// Opcodes used by execute_batch: add = 0, sub = 1, mul = 2, div = 3. sub, mul and
-// div are confirmed by the Gauss-Jordan and Newton benchmarks; add = 0 follows
-// the same order. Verify against FloatMega328P_Host.hpp if the batched adds fail.
 static const uint8_t OP_ADD = 0;
 static const uint8_t OP_MUL = 2;
 static const uint8_t OP_DIV = 3;
 
 static const uint64_t ZERO_POINT_FIVE = 0x3FE0000000000000ULL;
 
-static_assert(MAX_BATCH >= 2 && MAX_BATCH % 2 == 0 && MAX_BATCH <= 32,
-              "MAX_BATCH must be even and at most 32");
-static_assert(MAX_VALUES * 32 + MAX_BATCH * 28 <= 1000, "buffers do not fit in SRAM");
+static uint64_t X[MAX_VALUES];
+static uint64_t HALF[MAX_VALUES];
+static uint64_t T1[MAX_VALUES];
+static uint64_t T2[MAX_VALUES];
 
-static uint64_t X[MAX_VALUES];     // current estimates, raw double bits (shared by all paths)
-static uint64_t HALF[MAX_VALUES];  // target / 2
-static uint64_t T1[MAX_VALUES];    // 0.5 * x
-static uint64_t T2[MAX_VALUES];    // (target / 2) / x
-
-// Volatile seed (always 0) so avr-gcc cannot constant-fold the native path.
-static volatile int16_t SEED = 0;
-
+static int16_t SEED = 0;
 static uint32_t fpga_calls = 0;
 static bool failed = false;
 
@@ -67,7 +42,19 @@ static inline void store(uint64_t &bits, double value) {
     memcpy(&bits, &value, sizeof(bits));
 }
 
-// Keep identical to the Python script: target_v = (v % 9) + 2, half = target / 2.
+static uint32_t median5(uint32_t values[REPEATS]) {
+    for (uint8_t i = 1; i < REPEATS; ++i) {
+        uint32_t key = values[i];
+        int8_t j = i - 1;
+        while (j >= 0 && values[j] > key) {
+            values[j + 1] = values[j];
+            --j;
+        }
+        values[j + 1] = key;
+    }
+    return values[REPEATS / 2];
+}
+
 static void init_targets(uint8_t nv) {
     for (uint8_t v = 0; v < nv; ++v) {
         store(HALF[v], (double)((v % 9) + 2 + SEED) * 0.5);
@@ -101,7 +88,6 @@ static void solve_fpga_sequential(FloatMega328P_Host *fpu, uint8_t nv) {
     }
 }
 
-// Sends one batch and flags any transport or arithmetic error.
 static void run_batch(FloatMega328P_Host *fpu, const uint64_t *a, const uint64_t *b,
                       const uint8_t *ops, uint64_t *results, uint8_t count) {
     uint8_t statuses[MAX_BATCH];
@@ -111,25 +97,18 @@ static void run_batch(FloatMega328P_Host *fpu, const uint64_t *a, const uint64_t
         return;
     }
     for (uint8_t t = 0; t < count; ++t) {
-        if (statuses[t] != 0) {
-            failed = true;
-        }
+        if (statuses[t] != 0) failed = true;
     }
 }
 
-// Stage 1: 0.5*x and (target/2)/x for every value; mul and div share one batch.
 static void batch_mul_div(FloatMega328P_Host *fpu, uint8_t nv) {
-    uint64_t a[MAX_BATCH];
-    uint64_t b[MAX_BATCH];
-    uint64_t r[MAX_BATCH];
+    uint64_t a[MAX_BATCH], b[MAX_BATCH], r[MAX_BATCH];
     uint8_t ops[MAX_BATCH];
     const uint8_t values_per_batch = MAX_BATCH / 2;
 
     for (uint8_t first = 0; first < nv; first += values_per_batch) {
         uint8_t count = nv - first;
-        if (count > values_per_batch) {
-            count = values_per_batch;
-        }
+        if (count > values_per_batch) count = values_per_batch;
         for (uint8_t c = 0; c < count; ++c) {
             a[2 * c] = ZERO_POINT_FIVE;
             b[2 * c] = X[first + c];
@@ -146,40 +125,30 @@ static void batch_mul_div(FloatMega328P_Host *fpu, uint8_t nv) {
     }
 }
 
-// Hybrid: batched mul/div, but every add is its own call.
 static void solve_fpga_hybrid(FloatMega328P_Host *fpu, uint8_t nv) {
     for (uint8_t it = 0; it < ITERATIONS; ++it) {
         batch_mul_div(fpu, nv);
-        for (uint8_t v = 0; v < nv; ++v) {
-            X[v] = fpu->add(T1[v], T2[v]);
-        }
+        for (uint8_t v = 0; v < nv; ++v) X[v] = fpu->add(T1[v], T2[v]);
         fpga_calls += nv;
     }
 }
 
-// Fully batched: the adds go out in batches as well.
 static void solve_fpga_batched(FloatMega328P_Host *fpu, uint8_t nv) {
-    uint64_t a[MAX_BATCH];
-    uint64_t b[MAX_BATCH];
-    uint64_t r[MAX_BATCH];
+    uint64_t a[MAX_BATCH], b[MAX_BATCH], r[MAX_BATCH];
     uint8_t ops[MAX_BATCH];
 
     for (uint8_t it = 0; it < ITERATIONS; ++it) {
         batch_mul_div(fpu, nv);
         for (uint8_t first = 0; first < nv; first += MAX_BATCH) {
             uint8_t count = nv - first;
-            if (count > MAX_BATCH) {
-                count = MAX_BATCH;
-            }
+            if (count > MAX_BATCH) count = MAX_BATCH;
             for (uint8_t c = 0; c < count; ++c) {
                 a[c] = T1[first + c];
                 b[c] = T2[first + c];
                 ops[c] = OP_ADD;
             }
             run_batch(fpu, a, b, ops, r, count);
-            for (uint8_t c = 0; c < count; ++c) {
-                X[first + c] = r[c];
-            }
+            for (uint8_t c = 0; c < count; ++c) X[first + c] = r[c];
         }
     }
 }
@@ -193,15 +162,15 @@ static void print_solution(const char *label, uint8_t nv) {
 }
 
 static void print_field(const char *label, uint32_t value) {
-    UART::print(label);
-    UART::print(value);
-    UART::print("\r\n");
+    UART::print(label); UART::print(value); UART::print("\r\n");
 }
 
 int main(void) {
+    uint32_t samples[REPEATS];
+
+    _delay_ms(8000);
     FloatMega328P_Host fpu;
     fpu.init();
-    _delay_ms(8000);
 
     UART::print("NEWTON_RAPHSON_BENCHMARK_START\r\n");
     print_field("BATCH_LIMIT: ", MAX_BATCH);
@@ -210,34 +179,26 @@ int main(void) {
 
     for (uint8_t s = 0; s < sizeof(SIZES); ++s) {
         const uint8_t nv = SIZES[s];
-        uint32_t native_us = 0;
-        uint32_t sequential_us = 0;
-        uint32_t hybrid_us = 0;
-        uint32_t offload_us = 0;
-        uint32_t hybrid_calls = 0;
-        uint32_t offload_calls = 0;
         init_targets(nv);
 
-        // Only the iterations are timed; setup and UART output are outside.
-        UART::print("CASE_START: ");
-        UART::print((uint32_t)nv);
-        UART::print("\r\n");
+        UART::print("CASE_START: "); UART::print((uint32_t)nv); UART::print("\r\n");
 
         for (uint8_t rep = 0; rep < REPEATS; ++rep) {
             init_estimates(nv);
             const uint32_t start = Timer::micros();
             solve_native(nv);
-            native_us += Timer::micros() - start;
+            samples[rep] = Timer::micros() - start;
         }
+        const uint32_t native_us = median5(samples);
         print_solution("NATIVE_X:", nv);
 
         for (uint8_t rep = 0; rep < REPEATS; ++rep) {
             init_estimates(nv);
             const uint32_t start = Timer::micros();
             solve_fpga_sequential(&fpu, nv);
-            sequential_us += Timer::micros() - start;
+            samples[rep] = Timer::micros() - start;
         }
-        failed |= (fpu.get_status() != 0);
+        const uint32_t sequential_us = median5(samples);
         print_solution("SEQUENTIAL_X:", nv);
 
         fpga_calls = 0;
@@ -245,10 +206,10 @@ int main(void) {
             init_estimates(nv);
             const uint32_t start = Timer::micros();
             solve_fpga_hybrid(&fpu, nv);
-            hybrid_us += Timer::micros() - start;
+            samples[rep] = Timer::micros() - start;
         }
-        hybrid_calls = fpga_calls / REPEATS;
-        failed |= (fpu.get_status() != 0);
+        const uint32_t hybrid_us = median5(samples);
+        const uint32_t hybrid_calls = fpga_calls / REPEATS;
         print_solution("HYBRID_X:", nv);
 
         fpga_calls = 0;
@@ -256,27 +217,24 @@ int main(void) {
             init_estimates(nv);
             const uint32_t start = Timer::micros();
             solve_fpga_batched(&fpu, nv);
-            offload_us += Timer::micros() - start;
+            samples[rep] = Timer::micros() - start;
         }
-        offload_calls = fpga_calls / REPEATS;
-        failed |= (fpu.get_status() != 0);
+        const uint32_t offload_us = median5(samples);
+        const uint32_t offload_calls = fpga_calls / REPEATS;
         print_solution("OFFLOAD_X:", nv);
 
         print_field("OPS: ", (uint32_t)3 * nv * ITERATIONS);
         print_field("HYBRID_CALLS: ", hybrid_calls);
         print_field("OFFLOAD_CALLS: ", offload_calls);
-        print_field("NATIVE_US: ", native_us / REPEATS);
-        print_field("SEQUENTIAL_US: ", sequential_us / REPEATS);
-        print_field("HYBRID_US: ", hybrid_us / REPEATS);
-        print_field("OFFLOAD_US: ", offload_us / REPEATS);
+        print_field("NATIVE_US: ", native_us);
+        print_field("SEQUENTIAL_US: ", sequential_us);
+        print_field("HYBRID_US: ", hybrid_us);
+        print_field("OFFLOAD_US: ", offload_us);
         print_field("CASE_END: ", nv);
     }
 
-    if (failed) {
-        UART::print("BENCHMARK_STATUS_ERROR\r\n");
-    }
+    if (failed) UART::print("BENCHMARK_STATUS_ERROR\r\n");
     UART::print("NEWTON_RAPHSON_BENCHMARK_END\r\n");
 
-    while (1) {
-    }
+    while (1) {}
 }

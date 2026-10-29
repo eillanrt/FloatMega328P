@@ -111,7 +111,7 @@ def main():
                 elif line == "KALMAN_BENCHMARK_END":
                     finished = True
                     break
-                elif line.startswith(("BATCH_LIMIT: ", "ITERATIONS: ", "REPEATS: ")):
+                elif line.startswith(("BATCH_LIMIT: ", "ITERATIONS: ", "REPEATS: ",  "MIN_FREE_SRAM: ")):
                     key, value = line.split(": ", 1)
                     header[key] = int(value)
                 elif line.startswith("CASE_START: "):
@@ -153,12 +153,13 @@ def main():
     print("\n=== FloatMega328P Kalman Filter-Bank Benchmark ===")
     print(f"2-state constant-velocity filters, {iterations} iterations each, "
           f"23 operations per step; batch limit {header.get('BATCH_LIMIT', '?')} ops, "
-          f"{header.get('REPEATS', '?')} timed repeats averaged")
+          f"{header.get('REPEATS', '?')} timed repeats, median reported")
+    print(f"Minimum free SRAM during run: {header.get('MIN_FREE_SRAM', '?')} bytes")
     print("FPGA paths: seq = one call per op; hybrid = 4+3 multiplies batched per filter "
           "(the old kalman.cpp);")
     print("            batch = 8 dependency stages per step, each batched across all filters")
 
-    print("\nTiming (average per run)")
+    print("\nTiming (median per run)")
     print("Filters |   Ops | FPGA calls seq/hyb/batch | Native (us) | Seq (us) | Hybrid (us) | "
           "Batch (us) | seq/nat | hyb/nat | batch/nat | batch/seq")
     print("--------+-------+--------------------------+-------------+----------+-------------+"

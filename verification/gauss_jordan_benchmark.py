@@ -134,9 +134,9 @@ def main():
     print("\n=== FloatMega328P Gauss-Jordan Scaling Benchmark ===")
     print(f"Dense NxN systems, exact solution x_i = i + 1; "
           f"batch limit {header.get('batch_limit', '?')} ops, "
-          f"{header.get('repeats', '?')} timed repeats averaged per size")
+          f"{header.get('repeats', '?')} timed repeats, median reported per size")
 
-    print("\nTiming (average per solve)")
+    print("\nTiming (median per solve)")
     print("  N |  Ops | FPGA calls seq/hyb/batch | Native (us) | Seq (us) | Hybrid (us) | "
           "Batch (us) | seq/nat | hyb/nat | batch/nat | batch/seq")
     print("----+------+--------------------------+-------------+----------+-------------+"
