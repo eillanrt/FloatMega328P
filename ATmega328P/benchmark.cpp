@@ -6,16 +6,11 @@
 #include "lib/Timer/Timer.hpp"
 #include "lib/UART/UART.hpp"
 
-// Define test MAX_BATCH (Start test at 46)
-#define MAX_BATCH 42
-#define BENCHMARK_ITERATIONS (MAX_BATCH * 2)
+#define MAX_BATCH 46
+#define BENCHMARK_ITERATIONS 230 
 #define MEASUREMENT_ROUNDS 5
 
-// --- FAULT INJECTION: 104-byte SRAM Padding ---
-// 104 bytes = exactly 4 batch items worth of SRAM (26 bytes * 4 = 104 bytes)
-volatile uint8_t pad[104];
-
-// Static allocations in BSS memory
+// Static allocations in BSS memory (frees call stack)
 static uint64_t a_arr[MAX_BATCH];
 static uint64_t b_arr[MAX_BATCH];
 static uint64_t r_arr[MAX_BATCH];
@@ -46,10 +41,6 @@ static uint32_t median5(uint32_t values[MEASUREMENT_ROUNDS]) {
 }
 
 int main(void) {
-    // Force volatile writes to prevent compiler dead-code elimination
-    pad[0] = 1;
-    pad[103] = 1;
-
     // Boot wait for FPGA coprocessor
     _delay_ms(8000);
     
@@ -151,10 +142,5 @@ int main(void) {
     }
     UART::print("\r\nBENCHMARK_END\r\n");
 
-    while (1) {
-        // Anti-optimization read check
-        if (pad[0] == 0) {
-            pad[103] = 0;
-        }
-    }
+    while (1) {}
 }
