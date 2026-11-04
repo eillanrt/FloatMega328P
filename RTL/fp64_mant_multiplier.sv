@@ -8,7 +8,7 @@ module fp64_mant_mult #(
     output logic [2*W-1:0]   R
 );
     logic [2*W-1:0] p;
-    assign p = X * Y;
+    assign p = a * b;
 
     generate
         if (LAT == 0) begin : g_comb
