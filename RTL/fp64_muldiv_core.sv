@@ -81,7 +81,7 @@ module fp64_muldiv_core #(
     logic [MANT_W-1:0] mult_a, mult_b;      // operands (set by FSM)
     logic [PROD_W-1:0] mult_out;            // multiplier output (after MULT_LAT)
  
-    fp64_mant_multiplier #(.W(MANT_W), .LAT(MULT_LAT)) u_mant_mult (
+    fp64_mant_mult #(.W(MANT_W), .LAT(MULT_LAT)) u_mant_mult (
         .clk(clk), .a(mult_a), .b(mult_b), .result(mult_out)
     );
  
