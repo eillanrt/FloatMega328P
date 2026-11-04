@@ -61,7 +61,7 @@ module floatgega328p
 
     fifo_buffer_64 #(
         .DATA_WIDTH(136),
-        .ADDR_WIDTH(5)  // Depth 64 -> max 50 ops per batch
+        .ADDR_WIDTH(6)  // Depth 64 -> max 50 ops per batch
     ) input_fifo (
         .clk        (clk_50mhz),
         .rst_n      (rst_n_sync),
@@ -90,8 +90,8 @@ module floatgega328p
         .i_clk         (clk_50mhz),
         .i_rst_n       (rst_n_sync),
         .i_valid       (start_add_sub),
-        .i_operandA    (current_packet[63:0]),
-        .i_operandB    (current_packet[127:64]),
+        .i_operandA    (current_packet[127:64]),
+        .i_operandB    (current_packet[63:0]),
         .i_opc_sub     (opcode[0]), // 0 = ADD, 1 = SUB
         .o_result      (add_res),
         .o_valid       (result_add_sub),
@@ -112,8 +112,8 @@ module floatgega328p
         .i_clk         (clk_50mhz),
         .i_rst_n       (md_core_rst_n),
         .i_valid       (start_mul_div),
-        .i_operandA    (current_packet[63:0]),
-        .i_operandB    (current_packet[127:64]),
+        .i_operandA    (current_packet[127:64]),
+        .i_operandB    (current_packet[63:0]),
         .i_opcode      (opcode), // 10 = MUL, 11 = DIV
         .o_result      (md_res),
         .o_valid       (result_mul_div),
