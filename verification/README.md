@@ -153,6 +153,27 @@ The optimized filter stores the covariance symmetrically (`p10 = p01`), which
 is valid for this constant-velocity model and removes duplicate covariance
 operations without changing the model.
 
+## Batch-Size Crossover Benchmark
+
+The batch crossover benchmark runs five warm-up trials and 30 measured trials
+for batch sizes 1, 2, 4, 8, 16, 32, and 50. The firmware emits raw timing
+samples; `batch_crossover.py` reports median, minimum, maximum, P25, P75, IQR,
+time per result, throughput, and speedup. It identifies the first stable
+crossover where the FPGA median is faster than the native AVR median at that
+batch size and every larger tested size.
+
+Native timing covers AVR arithmetic only. FPGA timing covers the complete
+`execute_batch` transaction, including AVR control, SPI transfers, handshake
+waits, FPGA arithmetic, and result reads. Keep profiling disabled for the
+official crossover measurements.
+
+Run it with:
+
+```bash
+cd ATmega328P
+make flash-batch-crossover PORT=COM9
+```
+
 ## Newton-Raphson demonstration
 
 For a layperson-friendly demonstration, the project includes a square-root
@@ -168,17 +189,17 @@ final answer, ULP error, and execution time:
 
 ```bash
 cd ATmega328P
-make flash-newthon-raphson
+make flash-newton-raphson
 ```
 
 This uses the default `COM9` port and `115200` baud rate. The target name uses
-the requested `newthon-raphson` spelling.
+the standard `newton-raphson` spelling.
 
 For the optimized throughput version, run:
 
 ```bash
 cd ATmega328P
-make flash-newthon-raphson-benchmark
+make flash-newton-raphson-benchmark
 ```
 
 It evaluates four independent square roots and batches eight independent

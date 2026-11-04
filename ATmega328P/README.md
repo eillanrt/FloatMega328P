@@ -87,6 +87,30 @@ int main(void) {
 
 `init()` initializes SPI, UART, the timer, and the FPGA handshake pins.
 
+## Logic-analyzer trace
+
+The default `main.cpp` example is also a simple logic-analyzer stimulus. It
+performs the four operations `2.0 + 3.0`, `2.0 - 3.0`, `2.0 * 3.0`, and
+`2.0 / 3.0` four times, with a 10 ms idle gap between operation sets, then
+prints one summary over UART. Trigger on the falling edge of SPI chip select
+and capture:
+
+| Signal | ATmega328P pin | Meaning |
+| --- | --- | --- |
+| CS | `PB2` / D10 | Start and end of each SPI frame |
+| MOSI | `PB3` / D11 | Command, opcode, and operands |
+| MISO | `PB4` / D12 | Received status and result |
+| SCK | `PB5` / D13 | 8 MHz SPI clock |
+| Command start | `PD7` / D7 | Short pulse after the command frame |
+| Result ready | `PB0` / D8 | FPGA-held-high result handshake |
+| FPGA ready | `PD4` / D4 | FPGA initialized and able to accept commands |
+
+Each operation contains a 17-byte command frame, a command-start pulse, a wait
+for the result-ready line, and a 9-byte response frame. The four operation
+opcodes make it possible to distinguish addition, subtraction, multiplication,
+and division in the analyzer. `FPGA ready` is asserted during normal operation
+and can be used as a startup/availability reference.
+
 ## Floating-Point Data
 
 The library uses the bit pattern of an IEEE-754 binary64 value.
@@ -361,9 +385,10 @@ can use the COM port at a time.
 | Run randomized host-side tests | `make build-rand-scoreboard` | `make flash-rand-scoreboard` |
 | Run the arithmetic benchmark | `make build-benchmark` | `make flash-benchmark` |
 | Run the arithmetic stress test | `make build-stress-test` | `make flash-stress-test` |
+| Measure batch-size crossover | `make build-batch-crossover` | `make flash-batch-crossover` |
 | Run the Kalman benchmark | `make build-kalman` | `make flash-kalman` |
-| Run the Newton-Raphson demo | `make build-newton-raphson` | `make flash-newthon-raphson` |
-| Run the batched Newton-Raphson benchmark | `make build-newton-raphson-benchmark` | `make flash-newthon-raphson-benchmark` |
+| Run the Newton-Raphson demo | `make build-newton-raphson` | `make flash-newton-raphson` |
+| Run the batched Newton-Raphson benchmark | `make build-newton-raphson-benchmark` | `make flash-newton-raphson-benchmark` |
 
 The `flash-*` targets automatically build the required firmware first, so the
 separate build command is optional. The randomized workflow is the
@@ -372,18 +397,16 @@ recommended verification flow described below.
 The Newton-Raphson target demonstrates calculating `sqrt(2)` using
 `x_next = 0.5 * (x + 2 / x)`. It prints native AVR and FPGA values for every
 iteration, followed by accuracy and timing comparisons. The flash target is
-named `flash-newthon-raphson` to match the requested command spelling.
+named `flash-newton-raphson`.
 
 For throughput testing across independent calculations, use:
 
 ```text
-make flash-newthon-raphson-benchmark
+make flash-newton-raphson-benchmark
 ```
 
 This batches the independent multiplication and division operations for four
 square roots, then performs the dependency-sensitive additions individually.
-The `flash-newthon-raphso` and `flash-newthon-raphso-benchmark` spellings are
-also accepted as compatibility aliases.
 
 ### 3. Run randomized verification
 

@@ -3,6 +3,7 @@ F_CPU = 16000000UL
 
 # Arduino Uno bootloader settings
 PROGRAMMER = arduino
+# PROGRAMMER = usbasp
 BAUD ?= 115200
 # Update PORT to match your system (e.g., COM3 on Windows, /dev/ttyUSB0 or /dev/ttyACM0 on Linux)
 PORT ?= COM9
@@ -24,8 +25,10 @@ KALMAN_SCRIPT = ../verification/kalman.py
 STRESS_TEST_SCRIPT = ../verification/stress_test.py
 NEWTON_RAPHSON_SCRIPT = ../verification/newton_raphson.py
 NEWTON_RAPHSON_BENCHMARK_SCRIPT = ../verification/newton_raphson_benchmark.py
+GAUSS_JORDAN_SCRIPT = ../verification/gauss_jordan.py
+GAUSS_JORDAN_BENCHMARK_SCRIPT = ../verification/gauss_jordan_benchmark.py
 
-CXXFLAGS = -mmcu=$(MCU) -DF_CPU=$(F_CPU) -Os -Wall -Wextra $(INCLUDES)
+CXXFLAGS = -mmcu=$(MCU) -DF_CPU=$(F_CPU) -Os -Wall -Wextra -mdouble=64 $(INCLUDES)
 
 # The applications use the same library sources but have different
 # entry points and output files.
@@ -55,14 +58,19 @@ NEWTON_RAPHSON_ELF = newton_raphson.elf
 NEWTON_RAPHSON_HEX = newton_raphson.hex
 NEWTON_RAPHSON_BENCHMARK_ELF = newton_raphson_benchmark.elf
 NEWTON_RAPHSON_BENCHMARK_HEX = newton_raphson_benchmark.hex
+GAUSS_JORDAN_ELF = gauss_jordan.elf
+GAUSS_JORDAN_HEX = gauss_jordan.hex
+GAUSS_JORDAN_BENCHMARK_ELF = gauss_jordan_benchmark.elf
+GAUSS_JORDAN_BENCHMARK_HEX = gauss_jordan_benchmark.hex
 
 .PHONY: all build-main build-scoreboard build-rand-scoreboard \
-	build-benchmark build-kalman build-stress-test build-newton-raphson \
-	build-newton-raphson-benchmark \
+	build-benchmark build-kalman build-stress-test build-batch-crossover build-newton-raphson \
+	build-newton-raphson-benchmark build-gauss-jordan \
+	build-gauss-jordan-benchmark \
 	flash-main flash-scoreboard flash-rand-scoreboard flash-benchmark \
-	flash-kalman flash-stress-test flash-newthon-raphson \
-	flash-newthon-raphson-benchmark flash-newthon-raphso \
-	flash-newthon-raphso-benchmark monitor clean
+	flash-kalman flash-stress-test flash-batch-crossover flash-newton-raphson \
+	flash-newton-raphson-benchmark flash-gauss-jordan \
+	flash-gauss-jordan-benchmark monitor clean
 
 # Build the simple library-usage example by default.
 all: build-main
@@ -91,6 +99,12 @@ build-newton-raphson: $(NEWTON_RAPHSON_HEX)
 build-newton-raphson-benchmark: $(NEWTON_RAPHSON_BENCHMARK_HEX)
 	$(SIZE) $(NEWTON_RAPHSON_BENCHMARK_ELF)
 
+build-gauss-jordan: $(GAUSS_JORDAN_HEX)
+	$(SIZE) $(GAUSS_JORDAN_ELF)
+
+build-gauss-jordan-benchmark: $(GAUSS_JORDAN_BENCHMARK_HEX)
+	$(SIZE) $(GAUSS_JORDAN_BENCHMARK_ELF)
+
 # Flash the selected application; verifier targets also run their host checker.
 flash-main: $(MAIN_HEX)
 	$(FLASH) -U flash:w:$(MAIN_HEX):i
@@ -113,33 +127,30 @@ flash-kalman: $(KALMAN_HEX)
 	$(FLASH) -U flash:w:$(KALMAN_HEX):i
 	$(PYTHON) $(KALMAN_SCRIPT) --port $(PORT) --baud $(MONITOR_BAUD)
 
-flash-newthon-raphson: $(NEWTON_RAPHSON_HEX)
+flash-newton-raphson: $(NEWTON_RAPHSON_HEX)
 	$(FLASH) -U flash:w:$(NEWTON_RAPHSON_HEX):i
 	$(PYTHON) $(NEWTON_RAPHSON_SCRIPT) --port $(PORT) --baud $(MONITOR_BAUD)
 
-flash-newthon-raphson-benchmark: $(NEWTON_RAPHSON_BENCHMARK_HEX)
+flash-newton-raphson-benchmark: $(NEWTON_RAPHSON_BENCHMARK_HEX)
 	$(FLASH) -U flash:w:$(NEWTON_RAPHSON_BENCHMARK_HEX):i
 	$(PYTHON) $(NEWTON_RAPHSON_BENCHMARK_SCRIPT) --port $(PORT) --baud $(MONITOR_BAUD)
 
-# Compatibility aliases for the abbreviated spelling.
-flash-newthon-raphso: flash-newthon-raphson
+flash-gauss-jordan: $(GAUSS_JORDAN_HEX)
+	$(FLASH) -U flash:w:$(GAUSS_JORDAN_HEX):i
+	$(PYTHON) $(GAUSS_JORDAN_SCRIPT) --port $(PORT) --baud $(MONITOR_BAUD)
 
-flash-newthon-raphso-benchmark: flash-newthon-raphson-benchmark
+flash-gauss-jordan-benchmark: $(GAUSS_JORDAN_BENCHMARK_HEX)
+	$(FLASH) -U flash:w:$(GAUSS_JORDAN_BENCHMARK_HEX):i
+	$(PYTHON) $(GAUSS_JORDAN_BENCHMARK_SCRIPT) --port $(PORT) --baud $(MONITOR_BAUD)
 
 %.o: %.cpp
 	$(CXX) $(CXXFLAGS) -c $< -o $@
 
-benchmark.o: CXXFLAGS += -mdouble=64
-stress_test.o: CXXFLAGS += -mdouble=64
-kalman.o: CXXFLAGS += -mdouble=64
-newton_raphson.o: CXXFLAGS += -mdouble=64
-newton_raphson_benchmark.o: CXXFLAGS += -mdouble=64
-
 benchmark_FloatMega328P_Host.o: lib/FloatMega328P_Host.cpp
-	$(CXX) $(CXXFLAGS) -mdouble=64 -DENABLE_PROFILING=0 -c $< -o $@
+	$(CXX) $(CXXFLAGS) -DENABLE_PROFILING=0 -c $< -o $@
 
 kalman_FloatMega328P_Host.o: lib/FloatMega328P_Host.cpp
-	$(CXX) $(CXXFLAGS) -mdouble=64 -DENABLE_PROFILING=0 -c $< -o $@
+	$(CXX) $(CXXFLAGS) -DENABLE_PROFILING=0 -c $< -o $@
 
 $(MAIN_ELF): main.o $(LIB_OBJS)
 	$(CXX) -mmcu=$(MCU) $^ -o $@
@@ -163,6 +174,12 @@ $(NEWTON_RAPHSON_ELF): newton_raphson.o $(KALMAN_LIB_OBJS)
 	$(CXX) -mmcu=$(MCU) $^ -o $@
 
 $(NEWTON_RAPHSON_BENCHMARK_ELF): newton_raphson_benchmark.o $(KALMAN_LIB_OBJS)
+	$(CXX) -mmcu=$(MCU) $^ -o $@
+
+$(GAUSS_JORDAN_ELF): gauss_jordan.o $(KALMAN_LIB_OBJS)
+	$(CXX) -mmcu=$(MCU) $^ -o $@
+
+$(GAUSS_JORDAN_BENCHMARK_ELF): gauss_jordan_benchmark.o $(KALMAN_LIB_OBJS)
 	$(CXX) -mmcu=$(MCU) $^ -o $@
 
 $(MAIN_HEX): $(MAIN_ELF)
@@ -189,6 +206,12 @@ $(NEWTON_RAPHSON_HEX): $(NEWTON_RAPHSON_ELF)
 $(NEWTON_RAPHSON_BENCHMARK_HEX): $(NEWTON_RAPHSON_BENCHMARK_ELF)
 	$(OBJCOPY) -O ihex -R .eeprom $< $@
 
+$(GAUSS_JORDAN_HEX): $(GAUSS_JORDAN_ELF)
+	$(OBJCOPY) -O ihex -R .eeprom $< $@
+
+$(GAUSS_JORDAN_BENCHMARK_HEX): $(GAUSS_JORDAN_BENCHMARK_ELF)
+	$(OBJCOPY) -O ihex -R .eeprom $< $@
+
 # Read serial output using Python's built-in serial monitor
 monitor:
 	python -m serial.tools.miniterm $(PORT) $(MONITOR_BAUD)
@@ -205,4 +228,7 @@ clean:
 		kalman.o $(KALMAN_ELF) $(KALMAN_HEX) \
 		newton_raphson.o $(NEWTON_RAPHSON_ELF) $(NEWTON_RAPHSON_HEX) \
 		newton_raphson_benchmark.o $(NEWTON_RAPHSON_BENCHMARK_ELF) \
-		$(NEWTON_RAPHSON_BENCHMARK_HEX)
+		$(NEWTON_RAPHSON_BENCHMARK_HEX) \
+		gauss_jordan.o $(GAUSS_JORDAN_ELF) $(GAUSS_JORDAN_HEX) \
+		gauss_jordan_benchmark.o $(GAUSS_JORDAN_BENCHMARK_ELF) \
+		$(GAUSS_JORDAN_BENCHMARK_HEX)

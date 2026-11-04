@@ -1,64 +1,90 @@
-#!/usr/bin/env python3
-"""Read and validate the compact Kalman benchmark."""
+#!/usr/bin/env python
+"""Read and validate the Kalman filter-bank benchmark."""
 
 import argparse
-import re
 import struct
 import sys
 import time
 
-STATE_RE = re.compile(
-    r"(NATIVE_FINAL|OFFLOAD_FINAL):.*?"
-    r"([0-9A-Fa-f]{16}).*?([0-9A-Fa-f]{16}).*?"
-    r"([0-9A-Fa-f]{16}).*?([0-9A-Fa-f]{16}).*?"
-    r"([0-9A-Fa-f]{16}).*?([0-9A-Fa-f]{16})"
+SOLUTION_KEYS = ("NATIVE_STATE", "SEQUENTIAL_STATE", "HYBRID_STATE", "OFFLOAD_STATE")
+NUMBER_KEYS = (
+    "OPS", "HYBRID_CALLS", "OFFLOAD_CALLS",
+    "NATIVE_US", "SEQUENTIAL_US", "HYBRID_US", "OFFLOAD_US",
 )
+FIELDS = 5  # x, v, p00, p01, p11 per filter
+ULP_LIMIT = 2048
+
+# Keep identical to the constants and tables in kalman.cpp.
+DT, TWO_DT, DT2, Q, R = 0.1, 0.2, 0.01, 0.0001, 0.01
+Z_TABLE_SIZE = 32
+Z_TABLE = [0.75 + ((k * 73) % 128) * 0.0078125 for k in range(Z_TABLE_SIZE)]
 
 
-def f64(raw):
-    return struct.unpack("<d", struct.pack("<Q", raw))[0]
+def bits_to_double(bits):
+    return struct.unpack(">d", bits.to_bytes(8, "big"))[0]
 
 
-def bits(number):
-    return struct.unpack("<Q", struct.pack("<d", number))[0]
+def double_to_bits(value):
+    return int.from_bytes(struct.pack(">d", value), "big")
 
 
-def measurement(index):
-    return 0.75 + ((index * 73) % 100) / 100.0
+def ulp_distance(left, right):
+    def ordered(bits):
+        return (~bits + 1) & ((1 << 64) - 1) if bits >> 63 else bits | (1 << 63)
+
+    return abs(ordered(left) - ordered(right))
 
 
-def step(state, z):
-    x0, x1, p00, p01, p10, p11 = state
-    dt, q, r = 0.1, 0.0001, 0.01
-    xp0, xp1 = x0 + dt * x1, x1
-    p00 = p00 + 2.0 * dt * p01 + dt * dt * p11 + q
-    p01 = p01 + dt * p11
-    p10, p11 = p01, p11 + q
-    innovation, denominator = z - xp0, p00 + r
-    k0, k1 = p00 / denominator, p10 / denominator
-    one_minus_k0 = 1.0 - k0
-    updated_p01 = one_minus_k0 * p01
-    return (xp0 + k0 * innovation, xp1 + k1 * innovation,
-            one_minus_k0 * p00, updated_p01,
-            updated_p01, p11 - k1 * p01)
+def reference(filters, iterations):
+    """Kalman filter bank in IEEE double, same operation order as the firmware.
+
+    Returns the flat tuple of final state bits and whether any intermediate value
+    was subnormal (the FPGA may flush those, which would break exactness).
+    """
+    bits = []
+    subnormal = False
+    for f in range(filters):
+        x, v, p00, p01, p11 = f * 0.5, 1.0 + f * 0.25, 1.0, 0.0, 1.0
+        for it in range(iterations):
+            z = Z_TABLE[(it + 5 * f) % Z_TABLE_SIZE]
+            xp = x + DT * v
+            pp00 = p00 + TWO_DT * p01 + DT2 * p11 + Q
+            pp01 = p01 + DT * p11
+            pp11 = p11 + Q
+            den = pp00 + R
+            k0 = pp00 / den
+            k1 = pp01 / den
+            err = z - xp
+            omk0 = 1.0 - k0
+            x, v = xp + k0 * err, v + k1 * err
+            p00, p01, p11 = omk0 * pp00, omk0 * pp01, pp11 - k1 * pp01
+            for value in (xp, pp00, pp01, pp11, den, k0, k1, err, x, v, p00, p01, p11):
+                if value != 0.0 and abs(value) < sys.float_info.min:
+                    subnormal = True
+        bits.extend(double_to_bits(value) for value in (x, v, p00, p01, p11))
+    return tuple(bits), subnormal
 
 
-def ulp_distance(a, b):
-    def ordered(raw):
-        return ((~raw + 1) & 0xFFFFFFFFFFFFFFFF
-                if raw >> 63 else raw | 0x8000000000000000)
-    return abs(ordered(bits(a)) - ordered(bits(b)))
+def ratio(slow, fast):
+    return f"{slow / fast:6.2f}x" if fast > 0 else "   n/a "
 
 
-def state_ulp_distance(actual, reference):
-    return max(ulp_distance(a, b) for a, b in zip(actual, reference))
+def pct(baseline, target):
+    """Returns percentage time savings (faster) or time overhead (slower)."""
+    if baseline <= 0 or target <= 0:
+        return "n/a"
+    if target < baseline:
+        return f"{((baseline - target) / baseline) * 100:.1f}% faster"
+    elif target > baseline:
+        return f"{((target - baseline) / baseline) * 100:.1f}% slower"
+    return "same speed"
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--port", default="COM9", help="Serial port (default: COM9)")
     parser.add_argument("--baud", type=int, default=115200)
-    parser.add_argument("--timeout", type=float, default=60.0)
+    parser.add_argument("--timeout", type=float, default=120.0)
     args = parser.parse_args()
     try:
         import serial
@@ -66,9 +92,11 @@ def main():
         print("pyserial is required: python -m pip install pyserial", file=sys.stderr)
         return 1
 
-    steps = 0
-    native_state = offload_state = None
-    native_us = offload_us = None
+    cases = []
+    current = None
+    header = {}
+    status_error = False
+    finished = False
     last_line = ""
     deadline = time.monotonic() + args.timeout
     try:
@@ -78,87 +106,124 @@ def main():
                 if not line:
                     continue
                 last_line = line
-                match = STATE_RE.search(line)
-                if match:
-                    state = tuple(f64(int(match.group(i), 16)) for i in range(2, 8))
-                    if match.group(1) == "NATIVE_FINAL":
-                        native_state = state
-                    else:
-                        offload_state = state
-                iteration = re.search(r"ITERATIONS:\s*(\d+)", line)
-                if iteration:
-                    steps = int(iteration.group(1))
-                timing = re.search(r"(NATIVE|OFFLOAD)_US:\s*(\d+)", line)
-                if timing:
-                    if timing.group(1) == "NATIVE":
-                        native_us = int(timing.group(2))
-                    else:
-                        offload_us = int(timing.group(2))
-                if line == "KALMAN_END":
+                if line == "BENCHMARK_STATUS_ERROR":
+                    status_error = True
+                elif line == "KALMAN_BENCHMARK_END":
+                    finished = True
                     break
+                elif line.startswith(("BATCH_LIMIT: ", "ITERATIONS: ", "REPEATS: ",  "MIN_FREE_SRAM: ")):
+                    key, value = line.split(": ", 1)
+                    header[key] = int(value)
+                elif line.startswith("CASE_START: "):
+                    current = {"filters": int(line.split(": ", 1)[1])}
+                elif line.startswith("CASE_END: "):
+                    if current is not None:
+                        cases.append(current)
+                    current = None
+                elif current is not None:
+                    for key in SOLUTION_KEYS:
+                        if line.startswith(key + ":"):
+                            try:
+                                current[key] = tuple(
+                                    int(item.strip(), 16) for item in line.split(":", 1)[1].split(",") if item.strip()
+                                )
+                            except ValueError:
+                                pass
+                    for key in NUMBER_KEYS:
+                        if line.startswith(key + ": "):
+                            current[key] = int(line.split(": ", 1)[1])
     except serial.SerialException as error:
         print(f"Serial error: {error}", file=sys.stderr)
         return 1
 
-    missing = []
-    if steps == 0:
-        missing.append("ITERATIONS")
-    if native_us is None:
-        missing.append("NATIVE_US")
-    if offload_us is None:
-        missing.append("OFFLOAD_US")
-    if native_state is None:
-        missing.append("NATIVE_FINAL")
-    if offload_state is None:
-        missing.append("OFFLOAD_FINAL")
-    if missing:
-        print("Incomplete Kalman benchmark output.", file=sys.stderr)
-        print("Missing or malformed fields: " + ", ".join(missing), file=sys.stderr)
-        if last_line:
-            print(f"Last received line: {last_line}", file=sys.stderr)
-        else:
-            print("No Kalman output was received from the serial port.", file=sys.stderr)
-        return 1
-    reference = (0.0, 1.0, 1.0, 0.0, 0.0, 1.0)
-    for index in range(steps):
-        reference = step(reference, measurement(index))
-    native_mismatches = sum(a != b for a, b in zip(native_state, reference))
-    offload_mismatches = sum(a != b for a, b in zip(offload_state, reference))
-    native_max_ulp = state_ulp_distance(native_state, reference)
-    offload_max_ulp = state_ulp_distance(offload_state, reference)
-    native_cumulative_error = sum(abs(a - b) for a, b in zip(native_state, reference))
-    cumulative_error = sum(abs(a - b) for a, b in zip(offload_state, reference))
-    print("\n=== FloatMega328P Kalman Benchmark ===")
-    print(f"Iterations: {steps}")
-    print(f"Native software latency: {native_us} us ({native_us / steps:.3f} us/iteration)")
-    print(f"FPGA offload latency:    {offload_us} us ({offload_us / steps:.3f} us/iteration)")
-    print(f"Native reference bit mismatches: {native_mismatches}")
-    print(f"Native maximum ULP distance:     {native_max_ulp}")
-    print(f"Native cumulative absolute error: {native_cumulative_error:.17g}")
-    print(f"FPGA reference bit mismatches:   {offload_mismatches}")
-    print(f"FPGA maximum ULP distance:       {offload_max_ulp}")
-    print(f"FPGA cumulative absolute error:  {cumulative_error:.17g}")
-    if native_us:
-        ratio = offload_us / native_us
-        difference = native_us - offload_us
-        percentage = abs(difference) * 100.0 / native_us
-        if difference >= 0:
-            print(f"FPGA speedup: {native_us / offload_us:.2f}x ({percentage:.2f}% faster)")
-        else:
-            print(f"FPGA slowdown: {ratio:.2f}x ({percentage:.2f}% slower)")
-    print("\nInterpretation:")
-    print("  Timing includes AVR control, SPI transfers, FPGA arithmetic, and result reads.")
-    print(f"  Native accuracy: {native_mismatches}/6 fields differ, worst case {native_max_ulp} ULP.")
-    print(f"  FPGA accuracy:   {offload_mismatches}/6 fields differ, worst case {offload_max_ulp} ULP.")
-    # Exact bits remain visible; acceptance allows bounded rounding divergence.
-    passed = (
-        steps == 64
-        and native_state is not None and offload_state is not None
-        and native_max_ulp <= 2048
-        and offload_max_ulp <= 2048
+    complete = all(
+        all(key in case for key in SOLUTION_KEYS + NUMBER_KEYS)
+        and all(len(case[key]) == FIELDS * case["filters"] for key in SOLUTION_KEYS)
+        for case in cases
     )
-    print(f"\nRESULT: {'PASS - accuracy and timing data are valid' if passed else 'FAIL - inspect the metrics above'}")
-    return 0 if passed else 1
+    if not finished or not cases or not complete or "ITERATIONS" not in header:
+        print("Incomplete Kalman benchmark output.", file=sys.stderr)
+        print(f"Last received line: {last_line or '(none)'}", file=sys.stderr)
+        return 1
+    if status_error:
+        print("FPGA reported an arithmetic or batch status error.", file=sys.stderr)
+        return 1
+
+    iterations = header["ITERATIONS"]
+    print("\n=== FloatMega328P Kalman Filter-Bank Benchmark ===")
+    print(f"2-state constant-velocity filters, {iterations} iterations each, "
+          f"23 operations per step; batch limit {header.get('BATCH_LIMIT', '?')} ops, "
+          f"{header.get('REPEATS', '?')} timed repeats, median reported")
+    print(f"Minimum free SRAM during run: {header.get('MIN_FREE_SRAM', '?')} bytes")
+    print("FPGA paths: seq = one call per op; hybrid = 4+3 multiplies batched per filter "
+          "(the old kalman.cpp);")
+    print("            batch = 8 dependency stages per step, each batched across all filters")
+
+    print("\nTiming (median per run)")
+    print("Filters |   Ops | FPGA calls seq/hyb/batch | Native (us) | Seq (us) | Hybrid (us) | "
+          "Batch (us) | seq/nat | hyb/nat | batch/nat | batch/seq")
+    print("--------+-------+--------------------------+-------------+----------+-------------+"
+          "------------+---------+---------+-----------+----------")
+    for case in cases:
+        calls = f"{case['OPS']}/{case['HYBRID_CALLS']}/{case['OFFLOAD_CALLS']}"
+        print(
+            f"{case['filters']:7d} | {case['OPS']:5d} | {calls:>24s} | "
+            f"{case['NATIVE_US']:11d} | {case['SEQUENTIAL_US']:8d} | "
+            f"{case['HYBRID_US']:11d} | {case['OFFLOAD_US']:10d} | "
+            f"{ratio(case['NATIVE_US'], case['SEQUENTIAL_US'])} | "
+            f"{ratio(case['NATIVE_US'], case['HYBRID_US'])} | "
+            f"{ratio(case['NATIVE_US'], case['OFFLOAD_US'])}   | "
+            f"{ratio(case['SEQUENTIAL_US'], case['OFFLOAD_US'])}"
+        )
+    print("Ratios above 1.00x mean the second-named path is faster.")
+
+    print("\nAccuracy: worst ULP distance over all final state values")
+    print("Filters | vs Python reference (same ops)       | FPGA exact | Native=IEEE")
+    print("        |  native    seq  hybrid  batch        |            |")
+    print("--------+--------------------------------------+------------+------------")
+    failures = 0
+    native_differs = 0
+    subnormal_seen = False
+    for case in cases:
+        expected, subnormal = reference(case["filters"], iterations)
+        subnormal_seen |= subnormal
+        paths = [case[key] for key in SOLUTION_KEYS]  # native, seq, hybrid, batch
+        vs_ref = [max(ulp_distance(a, b) for a, b in zip(path, expected)) for path in paths]
+        fpga_exact = not any(vs_ref[1:])
+        native_ieee = vs_ref[0] == 0
+        failures += (not fpga_exact) or max(vs_ref[1:]) > ULP_LIMIT
+        native_differs += not native_ieee
+        print(
+            f"{case['filters']:7d} | {vs_ref[0]:7d} {vs_ref[1]:6d} {vs_ref[2]:7d} {vs_ref[3]:6d}        | "
+            f"{'PASS' if fpga_exact else 'FAIL':>10s} | {'yes' if native_ieee else 'NO':>10s}"
+        )
+    print("FPGA exact = sequential, hybrid and batched FPGA all equal the Python (IEEE double)")
+    print("reference bit for bit. This decides PASS/FAIL.")
+    print("Native=IEEE is informational: the AVR software floating point may round")
+    print("differently from IEEE, which is a property of the baseline, not the FPGA.")
+    if subnormal_seen:
+        print("WARNING: the reference produced subnormal values; an FPGA that flushes")
+        print("subnormals to zero would legitimately differ from it.")
+
+    biggest = cases[-1]
+    print(f"\nLargest case ({biggest['filters']} filters, {biggest['OPS']} operations)")
+    print(f"  Native AVR:                  {biggest['NATIVE_US']} us")
+    print(f"  FPGA, one op per call:       {biggest['SEQUENTIAL_US']} us "
+          f"({biggest['OPS']} calls) -> {ratio(biggest['NATIVE_US'], biggest['SEQUENTIAL_US'])} ({pct(biggest['NATIVE_US'], biggest['SEQUENTIAL_US'])})")
+    print(f"  FPGA, hybrid batching:       {biggest['HYBRID_US']} us "
+          f"({biggest['HYBRID_CALLS']} calls) -> {ratio(biggest['NATIVE_US'], biggest['HYBRID_US'])} ({pct(biggest['NATIVE_US'], biggest['HYBRID_US'])})")
+    print(f"  FPGA, full batching:         {biggest['OFFLOAD_US']} us "
+          f"({biggest['OFFLOAD_CALLS']} calls) -> {ratio(biggest['NATIVE_US'], biggest['OFFLOAD_US'])} ({pct(biggest['NATIVE_US'], biggest['OFFLOAD_US'])})")
+    print(f"  Full Batching vs Seq FPGA:   {ratio(biggest['SEQUENTIAL_US'], biggest['OFFLOAD_US'])} ({pct(biggest['SEQUENTIAL_US'], biggest['OFFLOAD_US'])})")
+
+    if failures:
+        print("\nFAIL: the FPGA differs from the Python reference at one or more sizes.")
+        return 1
+    print("\nPASS: sequential, hybrid and fully batched FPGA match the IEEE reference at every size.")
+    if native_differs:
+        print(f"NOTE: native AVR differs from IEEE rounding at {native_differs} of "
+              f"{len(cases)} sizes (see the Accuracy table).")
+    return 0
 
 
 if __name__ == "__main__":
