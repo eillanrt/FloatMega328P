@@ -1,6 +1,6 @@
 // Batch top for the complete FP64 FPU (Add/Sub/Mul/Div).
 // Fully integrated with deadlock-free state machine and continuous batch flow.
-module floatgega328p
+module floatmega328p
 (
     input  logic clk_50mhz,
     input  logic btn_n,          // shared reset button (active-low)
