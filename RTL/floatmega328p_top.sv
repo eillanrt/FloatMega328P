@@ -61,7 +61,7 @@ module floatmega328p
 
     fifo_buffer_64 #(
         .DATA_WIDTH(136),
-        .ADDR_WIDTH(5)  // Depth 64 -> max 50 ops per batch
+        .ADDR_WIDTH(6)  // Depth 64 -> max 50 ops per batch
     ) input_fifo (
         .clk        (clk_50mhz),
         .rst_n      (rst_n_sync),
@@ -84,14 +84,14 @@ module floatmega328p
     logic        result_add_sub, add_unsup, add_ovf, add_unf;
     logic        start_add_sub;
 
-    FP64_addsub_datapath #(
-        .W_EXP(11), .W_FRAC(52), .LATENCY(1)
+    fp64_addsub_datapath #(
+        .W_EXP(11), .W_FRAC(52), .LATENCY(6)
     ) fpu_add_sub (
         .i_clk         (clk_50mhz),
         .i_rst_n       (rst_n_sync),
         .i_valid       (start_add_sub),
-        .i_operandX    (current_packet[63:0]),
-        .i_operandY    (current_packet[127:64]),
+        .i_operandA    (current_packet[127:64]),
+        .i_operandB    (current_packet[63:0]),
         .i_opc_sub     (opcode[0]), // 0 = ADD, 1 = SUB
         .o_result      (add_res),
         .o_valid       (result_add_sub),
@@ -106,14 +106,14 @@ module floatmega328p
     logic        start_mul_div;
     logic        md_core_rst_n;   // Mul/Div core reset (watchdog can reset the core alone)
 
-    FP64_muldiv_datapath #(
+    fp64_muldiv_datapath #(
         .W_EXP(11), .W_FRAC(52)
     ) fpu_mul_div (
         .i_clk         (clk_50mhz),
         .i_rst_n       (md_core_rst_n),
         .i_valid       (start_mul_div),
-        .i_operandX    (current_packet[63:0]),
-        .i_operandY    (current_packet[127:64]),
+        .i_operandA    (current_packet[127:64]),
+        .i_operandB    (current_packet[63:0]),
         .i_opcode      (opcode), // 10 = MUL, 11 = DIV
         .o_result      (md_res),
         .o_valid       (result_mul_div),
@@ -308,4 +308,3 @@ module floatmega328p
     );
 
 endmodule
-
