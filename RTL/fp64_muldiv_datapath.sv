@@ -18,8 +18,8 @@ module fp64_muldiv_datapath #(
     input  logic                     i_clk,
     input  logic                     i_rst_n,        // async assert, sync deassert (synchronized inside)
     input  logic                     i_valid,
-    input  logic [1+W_EXP+W_FRAC-1:0] i_operandX,
-    input  logic [1+W_EXP+W_FRAC-1:0] i_operandY,
+    input  logic [1+W_EXP+W_FRAC-1:0] i_operandA,
+    input  logic [1+W_EXP+W_FRAC-1:0] i_operandB,
     input  logic [1:0]               i_opcode,
 
     output logic [1+W_EXP+W_FRAC-1:0] o_result,
@@ -42,46 +42,46 @@ module fp64_muldiv_datapath #(
     end
     assign rst_n_s = rst_sync[1];
 
-    logic [FP_Width-1:0] x_sanitized, y_sanitized;
-    logic                x_unsupported, y_unsupported;   // exponent all 1s (Inf/NaN)
-    logic                x_is_zero, y_is_zero;           // true zero OR subnormal (flushed)
+    logic [FP_Width-1:0] a_sanitized, b_sanitized;
+    logic                a_unsupported, b_unsupported;   // exponent all 1s (Inf/NaN)
+    logic                a_is_zero, b_is_zero;           // true zero OR subnormal (flushed)
 
     // --- 1. Input Sanitization (Combinational) ---
     always_comb begin
-        if (i_operandX[FP_Width-2 : W_FRAC] == {W_EXP{1'b0}}) begin
-            x_sanitized   = {i_operandX[FP_Width-1], {(FP_Width-1){1'b0}}};
-            x_unsupported = 1'b0; x_is_zero = 1'b1;
-        end else if (i_operandX[FP_Width-2 : W_FRAC] == {W_EXP{1'b1}}) begin
-            x_sanitized   = i_operandX;
-            x_unsupported = 1'b1; x_is_zero = 1'b0;
+        if (i_operandA[FP_Width-2 : W_FRAC] == {W_EXP{1'b0}}) begin
+            a_sanitized   = {i_operandA[FP_Width-1], {(FP_Width-1){1'b0}}};
+            a_unsupported = 1'b0; a_is_zero = 1'b1;
+        end else if (i_operandA[FP_Width-2 : W_FRAC] == {W_EXP{1'b1}}) begin
+            a_sanitized   = i_operandA;
+            a_unsupported = 1'b1; a_is_zero = 1'b0;
         end else begin
-            x_sanitized   = i_operandX;
-            x_unsupported = 1'b0; x_is_zero = 1'b0;
+            a_sanitized   = i_operandA;
+            a_unsupported = 1'b0; a_is_zero = 1'b0;
         end
 
-        if (i_operandY[FP_Width-2 : W_FRAC] == {W_EXP{1'b0}}) begin
-            y_sanitized   = {i_operandY[FP_Width-1], {(FP_Width-1){1'b0}}};
-            y_unsupported = 1'b0; y_is_zero = 1'b1;
-        end else if (i_operandY[FP_Width-2 : W_FRAC] == {W_EXP{1'b1}}) begin
-            y_sanitized   = i_operandY;
-            y_unsupported = 1'b1; y_is_zero = 1'b0;
+        if (i_operandB[FP_Width-2 : W_FRAC] == {W_EXP{1'b0}}) begin
+            b_sanitized   = {i_operandB[FP_Width-1], {(FP_Width-1){1'b0}}};
+            b_unsupported = 1'b0; b_is_zero = 1'b1;
+        end else if (i_operandB[FP_Width-2 : W_FRAC] == {W_EXP{1'b1}}) begin
+            b_sanitized   = i_operandB;
+            b_unsupported = 1'b1; b_is_zero = 1'b0;
         end else begin
-            y_sanitized   = i_operandY;
-            y_unsupported = 1'b0; y_is_zero = 1'b0;
+            b_sanitized   = i_operandB;
+            b_unsupported = 1'b0; b_is_zero = 1'b0;
         end
     end
 
     // --- 2. Internal Tagged Format ---
     // 2-bit status tags: 00 = Zero, 01 = Normal, 10 = Infinity, 11 = NaN/Unsupported
-    logic [FP_Int_Bits-1:0] floatOperand_x, floatOperand_y, floatMulDiv_out;
-    assign floatOperand_x = x_is_zero ? {2'b00, x_sanitized} : x_unsupported ? {2'b11, x_sanitized} : {2'b01, x_sanitized};
-    assign floatOperand_y = y_is_zero ? {2'b00, y_sanitized} : y_unsupported ? {2'b11, y_sanitized} : {2'b01, y_sanitized};
+    logic [FP_Int_Bits-1:0] floatOperand_a, floatOperand_b, floatMulDiv_out;
+    assign floatOperand_a = a_is_zero ? {2'b00, a_sanitized} : a_unsupported ? {2'b11, a_sanitized} : {2'b01, a_sanitized};
+    assign floatOperand_b = b_is_zero ? {2'b00, b_sanitized} : b_unsupported ? {2'b11, b_sanitized} : {2'b01, b_sanitized};
 
     // --- 3. Flag Latching for Variable Latency ---
     // Divide-by-zero (true zero or subnormal divisor) wins unless an operand is Inf/NaN,
     // in which case it is plain "unsupported" (0x04).
     logic dbz_now;
-    assign dbz_now = i_opcode[0] && y_is_zero && !x_unsupported;
+    assign dbz_now = i_opcode[0] && b_is_zero && !a_unsupported;
 
     logic active_unsup;
     logic active_underflow_mask;
@@ -92,8 +92,8 @@ module fp64_muldiv_datapath #(
             active_underflow_mask <= 1'b0;
             active_dbz            <= 1'b0;
         end else if (i_valid && o_ready) begin
-            active_unsup          <= x_unsupported | y_unsupported | dbz_now;
-            active_underflow_mask <= (!x_is_zero && !y_is_zero);
+            active_unsup          <= a_unsupported | b_unsupported | dbz_now;
+            active_underflow_mask <= (!a_is_zero && !b_is_zero);
             active_dbz            <= dbz_now;
         end
     end
@@ -110,8 +110,8 @@ module fp64_muldiv_datapath #(
         .rst         (~rst_n_s),
         .start       (i_valid),
         .is_div      (i_opcode[0]),
-        .A           (floatOperand_x),
-        .B           (floatOperand_y),
+        .A           (floatOperand_a),
+        .B           (floatOperand_b),
         .ready       (o_ready),
         .done        (o_valid),
         .R           (floatMulDiv_out),
@@ -150,4 +150,3 @@ module fp64_muldiv_datapath #(
     assign o_underflow   = res_is_zero & active_underflow_mask & ~active_unsup;
 
 endmodule
-
