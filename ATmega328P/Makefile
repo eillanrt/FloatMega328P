@@ -35,7 +35,7 @@ CXXFLAGS = -mmcu=$(MCU) -DF_CPU=$(F_CPU) -Os -Wall -Wextra -mdouble=64 $(INCLUDE
 LIB_SRCS = lib/FloatMega328P_Host.cpp \
            lib/SPI/SPI.cpp \
            lib/UART/UART.cpp \
-		   lib/Timer/Timer.cpp
+           lib/Timer/Timer.cpp
 
 LIB_OBJS = $(LIB_SRCS:.cpp=.o)
 BENCHMARK_LIB_OBJS = benchmark_FloatMega328P_Host.o \
@@ -48,6 +48,8 @@ SCOREBOARD_ELF = scoreboard.elf
 SCOREBOARD_HEX = scoreboard.hex
 RAND_SCOREBOARD_ELF = rand_scoreboard.elf
 RAND_SCOREBOARD_HEX = rand_scoreboard.hex
+CALCULATOR_BRIDGE_ELF = calculator_bridge.elf
+CALCULATOR_BRIDGE_HEX = calculator_bridge.hex
 BENCHMARK_ELF = benchmark.elf
 BENCHMARK_HEX = benchmark.hex
 STRESS_TEST_ELF = stress_test.elf
@@ -63,17 +65,19 @@ GAUSS_JORDAN_HEX = gauss_jordan.hex
 GAUSS_JORDAN_BENCHMARK_ELF = gauss_jordan_benchmark.elf
 GAUSS_JORDAN_BENCHMARK_HEX = gauss_jordan_benchmark.hex
 
-.PHONY: all build-main build-scoreboard build-rand-scoreboard \
-	build-benchmark build-kalman build-stress-test build-batch-crossover build-newton-raphson \
-	build-newton-raphson-benchmark build-gauss-jordan \
-	build-gauss-jordan-benchmark \
-	flash-main flash-scoreboard flash-rand-scoreboard flash-benchmark \
-	flash-kalman flash-stress-test flash-batch-crossover flash-newton-raphson \
-	flash-newton-raphson-benchmark flash-gauss-jordan \
-	flash-gauss-jordan-benchmark monitor clean
+.PHONY: all build-main build-scoreboard build-rand-scoreboard build-calculator-bridge \
+    build-benchmark build-kalman build-stress-test build-batch-crossover build-newton-raphson \
+    build-newton-raphson-benchmark build-gauss-jordan \
+    build-gauss-jordan-benchmark \
+    flash-main flash-scoreboard flash-rand-scoreboard flash-calculator-bridge flash-benchmark \
+    flash-kalman flash-stress-test flash-batch-crossover flash-newton-raphson \
+    flash-newton-raphson-benchmark flash-gauss-jordan \
+    flash-gauss-jordan-benchmark monitor clean FORCE
 
 # Build the simple library-usage example by default.
 all: build-main
+
+FORCE:
 
 build-main: $(MAIN_HEX)
 	$(SIZE) $(MAIN_ELF)
@@ -83,6 +87,9 @@ build-scoreboard: $(SCOREBOARD_HEX)
 
 build-rand-scoreboard: $(RAND_SCOREBOARD_HEX)
 	$(SIZE) $(RAND_SCOREBOARD_ELF)
+
+build-calculator-bridge: $(CALCULATOR_BRIDGE_HEX)
+	$(SIZE) $(CALCULATOR_BRIDGE_ELF)
 
 build-benchmark: $(BENCHMARK_HEX)
 	$(SIZE) $(BENCHMARK_ELF)
@@ -115,9 +122,14 @@ flash-scoreboard: $(SCOREBOARD_HEX)
 flash-rand-scoreboard: $(RAND_SCOREBOARD_HEX)
 	$(FLASH) -U flash:w:$(RAND_SCOREBOARD_HEX):i
 
-flash-benchmark: $(BENCHMARK_HEX)
+flash-calculator-bridge: $(CALCULATOR_BRIDGE_HEX)
+	$(FLASH) -U flash:w:$(CALCULATOR_BRIDGE_HEX):i
+
+flash-benchmark: FORCE
+	$(MAKE) clean
+	$(MAKE) $(BENCHMARK_HEX)
 	$(FLASH) -U flash:w:$(BENCHMARK_HEX):i
-	$(PYTHON) $(BENCHMARK_SCRIPT) --port $(PORT) --baud $(MONITOR_BAUD)
+	$(PYTHON) $(BENCHMARK_SCRIPT) --port $(PORT) --baud $(MONITOR_BAUD) --timeout 120
 
 flash-stress-test: $(STRESS_TEST_HEX)
 	$(FLASH) -U flash:w:$(STRESS_TEST_HEX):i
@@ -149,6 +161,12 @@ flash-gauss-jordan-benchmark: $(GAUSS_JORDAN_BENCHMARK_HEX)
 benchmark_FloatMega328P_Host.o: lib/FloatMega328P_Host.cpp
 	$(CXX) $(CXXFLAGS) -DENABLE_PROFILING=0 -c $< -o $@
 
+benchmark.o: FORCE
+
+$(BENCHMARK_ELF): FORCE
+
+$(BENCHMARK_HEX): FORCE
+
 kalman_FloatMega328P_Host.o: lib/FloatMega328P_Host.cpp
 	$(CXX) $(CXXFLAGS) -DENABLE_PROFILING=0 -c $< -o $@
 
@@ -161,8 +179,11 @@ $(SCOREBOARD_ELF): scoreboard.o $(LIB_OBJS)
 $(RAND_SCOREBOARD_ELF): rand_scoreboard.o $(LIB_OBJS)
 	$(CXX) -mmcu=$(MCU) $^ -o $@
 
-$(BENCHMARK_ELF): benchmark.o $(BENCHMARK_LIB_OBJS)
+$(CALCULATOR_BRIDGE_ELF): calculator_bridge.o $(LIB_OBJS)
 	$(CXX) -mmcu=$(MCU) $^ -o $@
+
+$(BENCHMARK_ELF): benchmark.o $(BENCHMARK_LIB_OBJS) FORCE
+	$(CXX) -mmcu=$(MCU) $(filter-out FORCE,$^) -o $@
 
 $(STRESS_TEST_ELF): stress_test.o $(BENCHMARK_LIB_OBJS)
 	$(CXX) -mmcu=$(MCU) $^ -o $@
@@ -189,6 +210,9 @@ $(SCOREBOARD_HEX): $(SCOREBOARD_ELF)
 	$(OBJCOPY) -O ihex -R .eeprom $< $@
 
 $(RAND_SCOREBOARD_HEX): $(RAND_SCOREBOARD_ELF)
+	$(OBJCOPY) -O ihex -R .eeprom $< $@
+
+$(CALCULATOR_BRIDGE_HEX): $(CALCULATOR_BRIDGE_ELF)
 	$(OBJCOPY) -O ihex -R .eeprom $< $@
 
 $(BENCHMARK_HEX): $(BENCHMARK_ELF)
@@ -218,17 +242,18 @@ monitor:
 
 clean:
 	rm -f main.o scoreboard.o rand_scoreboard.o benchmark.o $(LIB_OBJS) \
-		benchmark_FloatMega328P_Host.o \
-		kalman_FloatMega328P_Host.o \
-		$(MAIN_ELF) $(MAIN_HEX) \
-		$(SCOREBOARD_ELF) $(SCOREBOARD_HEX) \
-		$(RAND_SCOREBOARD_ELF) $(RAND_SCOREBOARD_HEX) \
-		$(BENCHMARK_ELF) $(BENCHMARK_HEX) \
-		stress_test.o $(STRESS_TEST_ELF) $(STRESS_TEST_HEX) \
-		kalman.o $(KALMAN_ELF) $(KALMAN_HEX) \
-		newton_raphson.o $(NEWTON_RAPHSON_ELF) $(NEWTON_RAPHSON_HEX) \
-		newton_raphson_benchmark.o $(NEWTON_RAPHSON_BENCHMARK_ELF) \
-		$(NEWTON_RAPHSON_BENCHMARK_HEX) \
-		gauss_jordan.o $(GAUSS_JORDAN_ELF) $(GAUSS_JORDAN_HEX) \
-		gauss_jordan_benchmark.o $(GAUSS_JORDAN_BENCHMARK_ELF) \
-		$(GAUSS_JORDAN_BENCHMARK_HEX)
+	    benchmark_FloatMega328P_Host.o \
+	    kalman_FloatMega328P_Host.o \
+	    $(MAIN_ELF) $(MAIN_HEX) \
+	    $(SCOREBOARD_ELF) $(SCOREBOARD_HEX) \
+	    $(RAND_SCOREBOARD_ELF) $(RAND_SCOREBOARD_HEX) \
+	    calculator_bridge.o $(CALCULATOR_BRIDGE_ELF) $(CALCULATOR_BRIDGE_HEX) \
+	    $(BENCHMARK_ELF) $(BENCHMARK_HEX) \
+	    stress_test.o $(STRESS_TEST_ELF) $(STRESS_TEST_HEX) \
+	    kalman.o $(KALMAN_ELF) $(KALMAN_HEX) \
+	    newton_raphson.o $(NEWTON_RAPHSON_ELF) $(NEWTON_RAPHSON_HEX) \
+	    newton_raphson_benchmark.o $(NEWTON_RAPHSON_BENCHMARK_ELF) \
+	    $(NEWTON_RAPHSON_BENCHMARK_HEX) \
+	    gauss_jordan.o $(GAUSS_JORDAN_ELF) $(GAUSS_JORDAN_HEX) \
+	    gauss_jordan_benchmark.o $(GAUSS_JORDAN_BENCHMARK_ELF) \
+	    $(GAUSS_JORDAN_BENCHMARK_HEX)

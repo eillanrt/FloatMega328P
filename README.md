@@ -169,6 +169,29 @@ This version calculates four square roots and batches the independent FPGA
 operations. It is intended to show throughput; the regular target is better
 when explaining the algorithm step by step.
 
+## Calculator GUI demonstration
+
+For a layperson-friendly demonstration, flash the binary UART bridge and run
+the Tkinter calculator:
+
+```text
+cd ATmega328P
+make flash-calculator-bridge PORT=COM9
+cd ..
+python verification/float_calculator.py --port COM9
+```
+
+Enter two numbers, choose `+`, `-`, `*`, or `/`, and press `=`. The GUI
+packs both values as IEEE-754 binary64 bit patterns, sends the 17-byte command
+over UART to the ATmega328P, and displays the 9-byte result returned after the
+ATmega328P has sent the operation through SPI to the FPGA. The `pyserial`
+package is required (`python -m pip install pyserial`).
+
+The calculator includes preset buttons for signed zero, infinity, NaN, and a
+subnormal value. These presets intentionally exercise the FPGA's reduced
+IEEE-754 support and make its status flags visible. Do not run a serial
+monitor on the same port while the calculator is connected.
+
 ## Important operating rule
 
 The shared reset restarts both the ATmega328P and FPGA, but it does not restart
