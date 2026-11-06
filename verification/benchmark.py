@@ -48,7 +48,7 @@ def main():
     parser = argparse.ArgumentParser(description="Read the ATmega328P microbenchmark output.")
     parser.add_argument("--port", default="COM9", help="Serial port (default: COM9)")
     parser.add_argument("--baud", type=int, default=115200)
-    parser.add_argument("--timeout", type=float, default=15.0)
+    parser.add_argument("--timeout", type=float, default=120.0)
     args = parser.parse_args()
 
     try:
@@ -63,6 +63,9 @@ def main():
     phases = ("READY", "SEND", "WAIT", "RECEIVE")
     iterations = None
     precision = "unknown"
+    last_line = ""
+    firmware_error = None
+    started = False
     deadline = time.monotonic() + args.timeout
 
     try:
@@ -71,26 +74,39 @@ def main():
                 line = connection.readline().decode("ascii", errors="replace").strip()
                 if not line:
                     continue
-                match = re.match(
-                    r"^(NATIVE|SEQUENTIAL|BATCH)_(ADD|SUB|MUL|DIV)_US:\s*(\d+)\s+us$", line
+                last_line = line
+                if "BENCHMARK_START" in line:
+                    measurements.clear()
+                    results.clear()
+                    iterations = None
+                    precision = "unknown"
+                    firmware_error = None
+                    started = True
+                    line = line[line.index("BENCHMARK_START"):]
+                if not started:
+                    continue
+                if line.startswith("BENCHMARK_STATUS_ERROR:"):
+                    firmware_error = line
+                match = re.search(
+                    r"^(NATIVE|SEQUENTIAL|BATCH)_(ADD|SUB|MUL|DIV)_US:\s*(\d+)\s+(?:us|US)$", line
                 )
                 if match:
                     measurements[(match.group(1), match.group(2))] = int(match.group(3))
-                phase_match = re.match(
-                    r"^(ADD|SUB|MUL|DIV)_(READY|SEND|WAIT|RECEIVE)_US:\s*(\d+)\s+us$",
+                phase_match = re.search(
+                    r"^(ADD|SUB|MUL|DIV)_(READY|SEND|WAIT|RECEIVE)_US:\s*(\d+)\s+(?:us|US)$",
                     line,
                 )
                 if phase_match:
                     measurements[(phase_match.group(1), phase_match.group(2))] = int(
                         phase_match.group(3)
                     )
-                iteration_match = re.match(r"^ITERATIONS:\s*(\d+)$", line)
+                iteration_match = re.search(r"\bITERATIONS:\s*(\d+)\b", line)
                 if iteration_match:
                     iterations = int(iteration_match.group(1))
-                precision_match = re.match(r"^PRECISION:\s*(.+)$", line)
+                precision_match = re.search(r"\bPRECISION:\s*(.+)$", line)
                 if precision_match:
                     precision = precision_match.group(1)
-                result_match = re.match(
+                result_match = re.search(
                     r"^(NATIVE|SEQUENTIAL|BATCH)_RESULTS:\s*"
                     r"(0x[0-9A-Fa-f]{16}),\s*"
                     r"(0x[0-9A-Fa-f]{16}),\s*"
@@ -109,14 +125,21 @@ def main():
         return 1
 
     if iterations is None or iterations == 0:
-        print("Benchmark output did not include a valid iteration count.", file=sys.stderr)
+        print(
+            "Benchmark output did not include a valid iteration count. "
+            f"Last firmware line: {last_line or '<none>'}.",
+            file=sys.stderr,
+        )
+        return 1
+
+    if firmware_error:
+        print(firmware_error, file=sys.stderr)
         return 1
 
     print("\n=== FloatMega328P Microbenchmark ===")
     print("Configuration")
     print(f"  Precision:  {precision}")
     print(f"  Iterations: {iterations}")
-
     print("\nMedian end-to-end time per operation")
     print("  Operation       Native       Seq (FPGA)     Batch (FPGA)")
     print("  --------------------------------------------------------")
@@ -126,7 +149,7 @@ def main():
         batch_key = ("BATCH", operation)
 
         if not all(k in measurements for k in (native_key, seq_key, batch_key)):
-            print(f"Missing timing for {operation}.", file=sys.stderr)
+            print(f"Missing timing for {operation}. Last firmware line: {last_line or '<none>'}.", file=sys.stderr)
             return 1
 
         nat_us = measurements[native_key] / iterations

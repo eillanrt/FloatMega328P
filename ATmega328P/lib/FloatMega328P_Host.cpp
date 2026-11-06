@@ -74,7 +74,7 @@ uint64_t FloatMega328P_Host::_execute(const uint64_t& A, const uint64_t& B, uint
     const bool ready = wait_fpga_ready();
 
 #if ENABLE_PROFILING
-    last_timing.ready_wait_us = Timer::micros() - ready_start_us;
+    last_timing.ready_wait_us = Timer::elapsed_micros(ready_start_us, Timer::micros());
 #endif
 
     if (!ready) {
@@ -93,7 +93,7 @@ uint64_t FloatMega328P_Host::_execute(const uint64_t& A, const uint64_t& B, uint
     SPI::deassert_chip_select();
 
 #if ENABLE_PROFILING
-    last_timing.send_us = Timer::micros() - send_start_us;
+    last_timing.send_us = Timer::elapsed_micros(send_start_us, Timer::micros());
     const uint32_t compute_start_us = Timer::micros();
 #endif
 
@@ -101,7 +101,7 @@ uint64_t FloatMega328P_Host::_execute(const uint64_t& A, const uint64_t& B, uint
     const bool done = wait_result_ready();
 
 #if ENABLE_PROFILING
-    last_timing.compute_wait_us = Timer::micros() - compute_start_us;
+    last_timing.compute_wait_us = Timer::elapsed_micros(compute_start_us, Timer::micros());
 #endif
 
     if (!done) {
@@ -119,7 +119,7 @@ uint64_t FloatMega328P_Host::_execute(const uint64_t& A, const uint64_t& B, uint
     SPI::deassert_chip_select();
 
 #if ENABLE_PROFILING
-    last_timing.receive_us = Timer::micros() - receive_start_us;
+    last_timing.receive_us = Timer::elapsed_micros(receive_start_us, Timer::micros());
 #endif
 
     return result;

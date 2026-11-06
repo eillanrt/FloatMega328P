@@ -142,7 +142,7 @@ int main(void) {
         native_b = bits_to_double(STRESS_B[vector]);
         native_add_result = native_a + native_b;
     }
-    const uint32_t native_add_elapsed = Timer::micros() - native_start;
+    const uint32_t native_add_elapsed = Timer::elapsed_micros(native_start, Timer::micros());
 
     const uint32_t offload_start = Timer::micros();
     for (uint32_t index = 0; index < BENCHMARK_ITERATIONS; ++index) {
@@ -155,7 +155,7 @@ int main(void) {
         add_timing(&add_timing_totals, fpu.get_last_timing());
 #endif
     }
-    const uint32_t offload_add_elapsed = Timer::micros() - offload_start;
+    const uint32_t offload_add_elapsed = Timer::elapsed_micros(offload_start, Timer::micros());
 
     const uint32_t native_sub_start = Timer::micros();
     for (uint32_t index = 0; index < BENCHMARK_ITERATIONS; ++index) {
@@ -164,7 +164,7 @@ int main(void) {
         native_b = bits_to_double(STRESS_B[vector]);
         native_sub_result = native_a - native_b;
     }
-    const uint32_t native_sub_elapsed = Timer::micros() - native_sub_start;
+    const uint32_t native_sub_elapsed = Timer::elapsed_micros(native_sub_start, Timer::micros());
 
     const uint32_t offload_sub_start = Timer::micros();
     for (uint32_t index = 0; index < BENCHMARK_ITERATIONS; ++index) {
@@ -177,7 +177,7 @@ int main(void) {
         add_timing(&sub_timing_totals, fpu.get_last_timing());
 #endif
     }
-    const uint32_t offload_sub_elapsed = Timer::micros() - offload_sub_start;
+    const uint32_t offload_sub_elapsed = Timer::elapsed_micros(offload_sub_start, Timer::micros());
 
     const uint32_t native_mul_start = Timer::micros();
     for (uint32_t index = 0; index < BENCHMARK_ITERATIONS; ++index) {
@@ -186,7 +186,7 @@ int main(void) {
         native_b = bits_to_double(STRESS_B[vector]);
         native_mul_result = native_a * native_b;
     }
-    const uint32_t native_mul_elapsed = Timer::micros() - native_mul_start;
+    const uint32_t native_mul_elapsed = Timer::elapsed_micros(native_mul_start, Timer::micros());
 
     const uint32_t offload_mul_start = Timer::micros();
     for (uint32_t index = 0; index < BENCHMARK_ITERATIONS; ++index) {
@@ -199,7 +199,7 @@ int main(void) {
         add_timing(&mul_timing_totals, fpu.get_last_timing());
 #endif
     }
-    const uint32_t offload_mul_elapsed = Timer::micros() - offload_mul_start;
+    const uint32_t offload_mul_elapsed = Timer::elapsed_micros(offload_mul_start, Timer::micros());
 
     const uint32_t native_div_start = Timer::micros();
     for (uint32_t index = 0; index < BENCHMARK_ITERATIONS; ++index) {
@@ -208,7 +208,7 @@ int main(void) {
         native_b = bits_to_double(STRESS_B[vector]);
         native_div_result = native_a / native_b;
     }
-    const uint32_t native_div_elapsed = Timer::micros() - native_div_start;
+    const uint32_t native_div_elapsed = Timer::elapsed_micros(native_div_start, Timer::micros());
 
     const uint32_t offload_div_start = Timer::micros();
     for (uint32_t index = 0; index < BENCHMARK_ITERATIONS; ++index) {
@@ -221,7 +221,7 @@ int main(void) {
         add_timing(&div_timing_totals, fpu.get_last_timing());
 #endif
     }
-    const uint32_t offload_div_elapsed = Timer::micros() - offload_div_start;
+    const uint32_t offload_div_elapsed = Timer::elapsed_micros(offload_div_start, Timer::micros());
 
     print_duration("NATIVE_ADD_US: ", native_add_elapsed);
     print_duration("OFFLOAD_ADD_US: ", offload_add_elapsed);

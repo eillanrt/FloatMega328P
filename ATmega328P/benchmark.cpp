@@ -7,7 +7,7 @@
 #include "lib/UART/UART.hpp"
 
 #define MAX_BATCH 46
-#define BENCHMARK_ITERATIONS 92
+#define BENCHMARK_ITERATIONS 230
 #define MEASUREMENT_ROUNDS 5
 
 static uint64_t a_arr[MAX_BATCH];
@@ -49,12 +49,10 @@ int main(void) {
     uint64_t seq_result[4] = {0};
     uint64_t batch_result[4] = {0};
 
-    // Non-volatile operands to enable register execution
+    // Keep the operands in registers where possible. The loop below has a
+    // loop-carried dependency so every floating-point operation is required.
     double native_a = 6.0;
-    double native_b = 3.0;
-    
-    // Inline assembly barrier prevents compile-time constant folding
-    asm volatile("" : "+r"(native_a), "+r"(native_b));
+    volatile double native_b = 3.0;
 
     const uint64_t offload_a = 0x4018000000000000ULL;
     const uint64_t offload_b = 0x4008000000000000ULL;
@@ -78,18 +76,29 @@ int main(void) {
         // 1. Native AVR execution
         for (uint8_t round = 0; round < MEASUREMENT_ROUNDS; ++round) {
             const uint32_t start = Timer::micros();
+            double native_accumulator = native_a;
             if (op == 0) {
-                for (uint16_t index = 0; index < BENCHMARK_ITERATIONS; ++index) native_result[0] = native_a + native_b;
+                for (uint16_t index = 0; index < BENCHMARK_ITERATIONS; ++index) native_accumulator = native_accumulator + native_b;
             } else if (op == 1) {
-                for (uint16_t index = 0; index < BENCHMARK_ITERATIONS; ++index) native_result[1] = native_a - native_b;
+                for (uint16_t index = 0; index < BENCHMARK_ITERATIONS; ++index) native_accumulator = native_accumulator - native_b;
             } else if (op == 2) {
-                for (uint16_t index = 0; index < BENCHMARK_ITERATIONS; ++index) native_result[2] = native_a * native_b;
+                for (uint16_t index = 0; index < BENCHMARK_ITERATIONS; ++index) native_accumulator = native_accumulator * native_b;
             } else if (op == 3) {
-                for (uint16_t index = 0; index < BENCHMARK_ITERATIONS; ++index) native_result[3] = native_a / native_b;
+                for (uint16_t index = 0; index < BENCHMARK_ITERATIONS; ++index) native_accumulator = native_accumulator / native_b;
             }
-            asm volatile("" : "+m"(native_result[op]));
-            native_samples[op][round] = Timer::micros() - start;
+            // Make the final accumulator an observable output of the timed
+            // region; otherwise the compiler could discard the dependency
+            // chain because only the final accuracy result is printed.
+            asm volatile("" : "+r"(native_accumulator));
+            native_samples[op][round] = Timer::elapsed_micros(start, Timer::micros());
         }
+
+        // Keep the accuracy comparison independent from the dependency-chain
+        // workload used to measure native arithmetic.
+        if (op == 0) native_result[0] = native_a + native_b;
+        else if (op == 1) native_result[1] = native_a - native_b;
+        else if (op == 2) native_result[2] = native_a * native_b;
+        else native_result[3] = native_a / native_b;
 
         // 2. Sequential FPGA execution
         for (uint8_t round = 0; round < MEASUREMENT_ROUNDS; ++round) {
@@ -103,7 +112,7 @@ int main(void) {
             } else if (op == 3) {
                 for (uint16_t index = 0; index < BENCHMARK_ITERATIONS; ++index) seq_result[3] = fpu.div(offload_a, offload_b);
             }
-            seq_samples[op][round] = Timer::micros() - start;
+            seq_samples[op][round] = Timer::elapsed_micros(start, Timer::micros());
         }
 
         // 3. Batched FPGA execution
@@ -113,7 +122,7 @@ int main(void) {
                 fpu.execute_batch(a_arr, b_arr, op_arr, r_arr, st_arr, MAX_BATCH);
                 batch_result[op] = r_arr[0];
             }
-            batch_samples[op][round] = Timer::micros() - start;
+            batch_samples[op][round] = Timer::elapsed_micros(start, Timer::micros());
         }
     }
 

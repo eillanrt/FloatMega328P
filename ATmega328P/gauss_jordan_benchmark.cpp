@@ -195,7 +195,7 @@ int main(void) {
             fill_matrix(n);
             const uint32_t start = Timer::micros();
             solve_native(n);
-            samples[rep] = Timer::micros() - start;
+            samples[rep] = Timer::elapsed_micros(start, Timer::micros());
         }
         const uint32_t native_us = median5(samples);
 
@@ -206,7 +206,7 @@ int main(void) {
             fill_matrix(n);
             const uint32_t start = Timer::micros();
             solve_fpga_sequential(&fpu, n);
-            samples[rep] = Timer::micros() - start;
+            samples[rep] = Timer::elapsed_micros(start, Timer::micros());
         }
         const uint32_t sequential_us = median5(samples);
         print_solution("SEQUENTIAL_X:", n);
@@ -216,7 +216,7 @@ int main(void) {
             fill_matrix(n);
             const uint32_t start = Timer::micros();
             solve_fpga_hybrid(&fpu, n);
-            samples[rep] = Timer::micros() - start;
+            samples[rep] = Timer::elapsed_micros(start, Timer::micros());
         }
         const uint32_t hybrid_us = median5(samples);
         const uint32_t hybrid_calls = fpga_calls / REPEATS;
@@ -227,7 +227,7 @@ int main(void) {
             fill_matrix(n);
             const uint32_t start = Timer::micros();
             solve_fpga_batched(&fpu, n);
-            samples[rep] = Timer::micros() - start;
+            samples[rep] = Timer::elapsed_micros(start, Timer::micros());
         }
         const uint32_t offload_us = median5(samples);
         const uint32_t offload_calls = fpga_calls / REPEATS;

@@ -56,6 +56,7 @@ using different hardware.
 | --- | --- |
 | `main.cpp` | Example firmware and test program. |
 | `rand_scoreboard.cpp` | Binary UART bridge for host-driven randomized verification. |
+| `calculator_bridge.cpp` | Binary UART bridge for the calculator GUI demonstration. |
 | `scoreboard.cpp` | Self-contained fixed-test firmware for legacy board-side testing. |
 | `lib/FloatMega328P_Host.hpp` | Public host-library API. |
 | `lib/FloatMega328P_Host.cpp` | SPI, handshake, arithmetic, and printing implementation. |
@@ -383,6 +384,7 @@ can use the COM port at a time.
 | Run the simple example | `make build-main` | `make flash-main` |
 | Run the legacy board-side tests | `make build-scoreboard` | `make flash-scoreboard` |
 | Run randomized host-side tests | `make build-rand-scoreboard` | `make flash-rand-scoreboard` |
+| Run the calculator GUI bridge | `make build-calculator-bridge` | `make flash-calculator-bridge` |
 | Run the arithmetic benchmark | `make build-benchmark` | `make flash-benchmark` |
 | Run the arithmetic stress test | `make build-stress-test` | `make flash-stress-test` |
 | Measure batch-size crossover | `make build-batch-crossover` | `make flash-batch-crossover` |

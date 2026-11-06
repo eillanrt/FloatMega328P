@@ -140,7 +140,12 @@ $$
 
 A long measurement interval reduces the relative impact of timer quantization.
 
-The benchmark also needs to guard against timer wrap or inconsistent readings around Timer0 rollover. An invalid unsigned subtraction can produce a false value near:
+Benchmark timing must also handle Timer0 rollover. All benchmark programs now
+use `Timer::elapsed_micros(start, end)`, whose unsigned subtraction is valid
+across one 32-bit timer wrap as long as a timed region is shorter than the
+wrap period. A raw subtraction was previously handled inconsistently and was
+the source of the earlier impossible sequential result near 46 million
+microseconds per operation.
 
 $$
 2^{32}-1
@@ -148,7 +153,13 @@ $$
 4{,}294{,}967{,}295
 $$
 
-That was the source of the earlier impossible sequential result near 46 million microseconds per operation.
+The native arithmetic loop must also contain a loop-carried dependency. Repeating
+`native_result = native_a + native_b` only overwrites the same value, allowing
+the compiler to remove all but one floating-point operation. The benchmark now
+accumulates each native result through the loop and uses an inline-assembly
+output constraint to keep that dependency chain observable. The separately
+reported native result is still calculated from `6.0 op 3.0` for the accuracy
+comparison.
 
 ---
 
@@ -181,7 +192,7 @@ It compares three execution paths:
 The benchmark uses:
 
 ```cpp
-#define BENCHMARK_ITERATIONS 92
+#define BENCHMARK_ITERATIONS 230
 #define MEASUREMENT_ROUNDS 5
 #define MAX_BATCH 46
 ```
@@ -202,7 +213,7 @@ For each path:
 $$
 T_{\text{per operation}}
 =
-\frac{T_{\text{measured}}}{92}
+\frac{T_{\text{median total}}}{230}
 $$
 
 Speedup is:
@@ -228,16 +239,21 @@ From the current microbenchmark output:
 
 | Operation | Native | Sequential FPGA | Batched FPGA |
 |---|---:|---:|---:|
-| ADD | 1.174 μs | 97.435 μs | 87.913 μs |
-| SUB | 1.174 μs | 97.478 μs | 87.913 μs |
-| MUL | 1.174 μs | 97.478 μs | 87.783 μs |
-| DIV | 2.478 μs | 97.739 μs | 89.000 μs |
+| ADD | 102.591 μs | 97.478 μs | 87.722 μs |
+| SUB | 102.487 μs | 97.478 μs | 87.739 μs |
+| MUL | 108.157 μs | 97.478 μs | 87.757 μs |
+| DIV | 228.730 μs | 97.722 μs | 88.974 μs |
 
 The displayed comparisons indicate:
 
-- sequential FPGA is approximately 38–83 times slower than native AVR for these small workloads;
-- batching reduces FPGA time by approximately 9–10%;
-- batched FPGA remains slower than native AVR for this particular 92-operation workload.
+- sequential FPGA is approximately 1.05x faster than native AVR for ADD and SUB,
+  1.11x faster for MUL, and 2.34x faster for DIV;
+- batching is approximately 1.17x faster than native AVR for ADD and SUB,
+  1.23x faster for MUL, and 2.57x faster for DIV;
+- batching improves FPGA throughput by approximately 10% relative to sequential
+  offload;
+- the corrected native loop shows that FPGA offloading wins for this
+  230-operation workload, especially for division.
 
 The main reason is fixed transaction overhead:
 
@@ -252,18 +268,41 @@ T_{\text{arithmetic}}
 \right)
 $$
 
-Batching reduces the number of transactions, but the workload is still too small for FPGA offloading to beat native software.
+Batching reduces the number of transactions, which is enough for this corrected
+workload to beat native software.
 
 ## Important interpretation
 
-The native values are close to the timer-resolution limit after division by 92. Therefore, small differences between native ADD, SUB, and MUL should not be overinterpreted.
+The native values are measured over 230 dependent operations before division,
+so they are no longer the invalid near-zero timings from the earlier
+compiler-elided loop. The timer still has approximately 4 microsecond
+resolution, so small differences should not be overinterpreted.
 
 The stronger conclusions are:
 
 1. Sequential FPGA offload has significant communication cost.
 2. Batching improves FPGA throughput.
-3. The workload is too small for batching to outperform native AVR.
+3. Batching reduces transaction overhead enough to outperform native AVR for
+   this corrected workload.
 4. Numerical results are correct.
+
+## Timing audit of other benchmarks
+
+The scaling benchmarks for Newton-Raphson, Gauss-Jordan, and Kalman use five
+timed repeats and report the median per solve. Their native paths operate on
+mutable matrix/filter state, so they are not repetitions of a single
+constant expression like the original microbenchmark loop.
+
+The stress test uses one 100,000-operation run per operation and reports total
+time divided by 100,000. Its displayed value is therefore an average per
+operation, not a median across repeated runs. Native stress-test results are
+stored in `volatile` variables and use eight changing operand vectors, which
+keeps the arithmetic observable.
+
+All of these timing paths now use the same wrap-safe elapsed-time helper. This
+prevents a Timer0 rollover from producing a false multi-million-microsecond
+result. The helper assumes each individual timed region completes within one
+32-bit timer period.
 
 ---
 
@@ -303,7 +342,7 @@ $$
 The microbenchmark accumulates timings over:
 
 $$
-92 \times 5 = 460
+230 \times 5 = 1150
 $$
 
 transactions per operation.

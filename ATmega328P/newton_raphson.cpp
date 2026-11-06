@@ -51,7 +51,7 @@ int main(void) {
     for (uint8_t iteration = 1; iteration <= ITERATIONS; ++iteration) {
         native_x = (0.5 * native_x) + (1.0 / native_x);
     }
-    const uint32_t native_us = Timer::micros() - native_start;
+    const uint32_t native_us = Timer::elapsed_micros(native_start, Timer::micros());
 
     const uint32_t offload_start = Timer::micros();
     for (uint8_t iteration = 1; iteration <= ITERATIONS; ++iteration) {
@@ -75,7 +75,7 @@ int main(void) {
         }
         print_iteration("OFFLOAD_ITER_", iteration, offload_x);
     }
-    const uint32_t offload_us = Timer::micros() - offload_start;
+    const uint32_t offload_us = Timer::elapsed_micros(offload_start, Timer::micros());
 
     for (uint8_t iteration = 1; iteration <= ITERATIONS; ++iteration) {
         double value = 1.0;

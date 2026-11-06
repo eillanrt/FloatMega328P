@@ -126,11 +126,11 @@ int main(void) {
     // Timed regions contain only arithmetic; all printing happens afterwards.
     const uint32_t native_start = Timer::micros();
     solve_native(native_steps);
-    const uint32_t native_us = Timer::micros() - native_start;
+    const uint32_t native_us = Timer::elapsed_micros(native_start, Timer::micros());
 
     const uint32_t offload_start = Timer::micros();
     const uint8_t status = solve_fpga(&fpu, fpga_steps);
-    const uint32_t offload_us = Timer::micros() - offload_start;
+    const uint32_t offload_us = Timer::elapsed_micros(offload_start, Timer::micros());
 
     static const char *const NAMES[STEP_COUNT] = {"A01", "B0", "A11", "B1", "Y", "X"};
 
