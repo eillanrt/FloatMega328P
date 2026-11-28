@@ -64,15 +64,17 @@ GAUSS_JORDAN_ELF = gauss_jordan.elf
 GAUSS_JORDAN_HEX = gauss_jordan.hex
 GAUSS_JORDAN_BENCHMARK_ELF = gauss_jordan_benchmark.elf
 GAUSS_JORDAN_BENCHMARK_HEX = gauss_jordan_benchmark.hex
+LATENCY_ELF = latency.elf
+LATENCY_HEX = latency.hex
 
 .PHONY: all build-main build-scoreboard build-rand-scoreboard build-calculator-bridge \
     build-benchmark build-kalman build-stress-test build-batch-crossover build-newton-raphson \
     build-newton-raphson-benchmark build-gauss-jordan \
-    build-gauss-jordan-benchmark \
+    build-gauss-jordan-benchmark build-latency \
     flash-main flash-scoreboard flash-rand-scoreboard flash-calculator-bridge flash-benchmark \
     flash-kalman flash-stress-test flash-batch-crossover flash-newton-raphson \
     flash-newton-raphson-benchmark flash-gauss-jordan \
-    flash-gauss-jordan-benchmark monitor clean FORCE
+    flash-gauss-jordan-benchmark flash-latency monitor clean FORCE
 
 # Build the simple library-usage example by default.
 all: build-main
@@ -112,6 +114,9 @@ build-gauss-jordan: $(GAUSS_JORDAN_HEX)
 build-gauss-jordan-benchmark: $(GAUSS_JORDAN_BENCHMARK_HEX)
 	$(SIZE) $(GAUSS_JORDAN_BENCHMARK_ELF)
 
+build-latency: $(LATENCY_HEX)
+	$(SIZE) $(LATENCY_ELF)
+
 # Flash the selected application; verifier targets also run their host checker.
 flash-main: $(MAIN_HEX)
 	$(FLASH) -U flash:w:$(MAIN_HEX):i
@@ -124,6 +129,9 @@ flash-rand-scoreboard: $(RAND_SCOREBOARD_HEX)
 
 flash-calculator-bridge: $(CALCULATOR_BRIDGE_HEX)
 	$(FLASH) -U flash:w:$(CALCULATOR_BRIDGE_HEX):i
+
+flash-latency: $(LATENCY_HEX)
+	$(FLASH) -U flash:w:$(LATENCY_HEX):i
 
 flash-benchmark: FORCE
 	$(MAKE) clean
@@ -203,6 +211,9 @@ $(GAUSS_JORDAN_ELF): gauss_jordan.o $(KALMAN_LIB_OBJS)
 $(GAUSS_JORDAN_BENCHMARK_ELF): gauss_jordan_benchmark.o $(KALMAN_LIB_OBJS)
 	$(CXX) -mmcu=$(MCU) $^ -o $@
 
+$(LATENCY_ELF): latency.o $(LIB_OBJS)
+	$(CXX) -mmcu=$(MCU) $^ -o $@
+
 $(MAIN_HEX): $(MAIN_ELF)
 	$(OBJCOPY) -O ihex -R .eeprom $< $@
 
@@ -236,6 +247,9 @@ $(GAUSS_JORDAN_HEX): $(GAUSS_JORDAN_ELF)
 $(GAUSS_JORDAN_BENCHMARK_HEX): $(GAUSS_JORDAN_BENCHMARK_ELF)
 	$(OBJCOPY) -O ihex -R .eeprom $< $@
 
+$(LATENCY_HEX): $(LATENCY_ELF)
+	$(OBJCOPY) -O ihex -R .eeprom $< $@
+
 # Read serial output using Python's built-in serial monitor
 monitor:
 	python -m serial.tools.miniterm $(PORT) $(MONITOR_BAUD)
@@ -256,4 +270,5 @@ clean:
 	    $(NEWTON_RAPHSON_BENCHMARK_HEX) \
 	    gauss_jordan.o $(GAUSS_JORDAN_ELF) $(GAUSS_JORDAN_HEX) \
 	    gauss_jordan_benchmark.o $(GAUSS_JORDAN_BENCHMARK_ELF) \
-	    $(GAUSS_JORDAN_BENCHMARK_HEX)
+	    $(GAUSS_JORDAN_BENCHMARK_HEX) \
+	    latency.o $(LATENCY_ELF) $(LATENCY_HEX)
