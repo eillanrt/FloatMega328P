@@ -370,6 +370,7 @@ The Makefile defaults are `PORT=COM9`, `BAUD=115200`, and
 ```text
 make flash-benchmark PORT=COM9
 make flash-stress-test PORT=COM9
+make flash-latency PORT=COM9
 make flash-kalman PORT=COM9
 ```
 
@@ -387,6 +388,7 @@ can use the COM port at a time.
 | Run the calculator GUI bridge | `make build-calculator-bridge` | `make flash-calculator-bridge` |
 | Run the arithmetic benchmark | `make build-benchmark` | `make flash-benchmark` |
 | Run the arithmetic stress test | `make build-stress-test` | `make flash-stress-test` |
+| Run the operation latency test | `make build-latency` | `make flash-latency` |
 | Measure batch-size crossover | `make build-batch-crossover` | `make flash-batch-crossover` |
 | Run the Kalman benchmark | `make build-kalman` | `make flash-kalman` |
 | Run the Newton-Raphson demo | `make build-newton-raphson` | `make flash-newton-raphson` |
