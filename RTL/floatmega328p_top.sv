@@ -1,4 +1,3 @@
-// Batch top for the complete FP64 FPU (Add/Sub/Mul/Div).
 // Fully integrated with deadlock-free state machine and continuous batch flow.
 module floatmega328p
 (
@@ -104,13 +103,12 @@ module floatmega328p
     logic [63:0] md_res;
     logic        result_mul_div, md_unsup, md_ovf, md_unf, md_dbz, md_rdy;
     logic        start_mul_div;
-    logic        md_core_rst_n;   // Mul/Div core reset (watchdog can reset the core alone)
 
     fp64_muldiv_datapath #(
         .W_EXP(11), .W_FRAC(52)
     ) fpu_mul_div (
         .i_clk         (clk_50mhz),
-        .i_rst_n       (md_core_rst_n),
+        .i_rst_n       (rst_n_sync),
         .i_valid       (start_mul_div),
         .i_operandA    (current_packet[127:64]),
         .i_operandB    (current_packet[63:0]),
@@ -125,38 +123,10 @@ module floatmega328p
     );
 
     // --- 5. Traffic Cop State Machine ---
-    typedef enum logic [2:0] {IDLE, FETCH, FETCH_WAIT, DECODE, EXEC_ADD, EXEC_MD, RECOVER} state_t;
+    typedef enum logic [2:0] {IDLE, FETCH, FETCH_WAIT, DECODE, EXEC_ADD, EXEC_MD} state_t;
     state_t state;
 
     logic batch_done_pulse;
-
-    // --- 5.0. Mul/Div Watchdog ---
-    // If the Mul/Div core never returns (stuck correction loop, missed ready/valid),
-    // abort after WD_LIMIT cycles: push an error result (status bit 7 = timeout,
-    // result = 0), reset the core, and carry on with the batch so HS_to_MCU still rises.
-    // Normal DIV is ~70 cycles; keep WD_LIMIT (max 255) well above the worst case seen in sim.
-    localparam logic [7:0] WD_LIMIT = 8'd250;
-
-    logic [7:0] wd_cnt;
-    logic [2:0] rec_cnt;
-    logic       wd_busy, wd_abort;
-
-    assign wd_busy  = (state == DECODE) || (state == EXEC_MD);
-    assign wd_abort = wd_busy && (wd_cnt == WD_LIMIT) && !result_mul_div;
-
-    always_ff @(posedge clk_50mhz or negedge rst_n_sync) begin
-        if (!rst_n_sync)             wd_cnt <= '0;
-        else if (!wd_busy)           wd_cnt <= '0;
-        else if (wd_cnt != 8'hFF)    wd_cnt <= wd_cnt + 1'b1;
-    end
-
-    // Registered reset for the Mul/Div core (low for a few cycles after an abort)
-    always_ff @(posedge clk_50mhz or negedge rst_n_sync) begin
-        if (!rst_n_sync)             md_core_rst_n <= 1'b0;
-        else if (wd_abort)           md_core_rst_n <= 1'b0;
-        else if (state == RECOVER)   md_core_rst_n <= (rec_cnt >= 3'd2);
-        else                         md_core_rst_n <= 1'b1;
-    end
 
     // --- 5.1. Decode the Opcode ---
     logic is_add_sub;   //opcode to decode add/sub
@@ -187,14 +157,10 @@ module floatmega328p
             state            <= IDLE;
             batch_done_pulse <= 1'b0;
             current_packet   <= '0;
-            rec_cnt          <= '0;
         end else begin
             batch_done_pulse <= 1'b0;
 
-            if (wd_abort) begin
-                state   <= RECOVER;
-                rec_cnt <= '0;
-            end else case (state)
+            case (state)
                 IDLE: begin
                     if (start_fpu) state <= FETCH;
                 end
@@ -238,18 +204,6 @@ module floatmega328p
                     end
                 end
 
-                RECOVER: begin
-                    rec_cnt <= rec_cnt + 1'b1;
-                    if (rec_cnt == 3'd6) begin     // core reset has been released and synchronized
-                        if (!in_fifo_empty) begin
-                            state <= FETCH;
-                        end else begin
-                            batch_done_pulse <= 1'b1;
-                            state <= IDLE;
-                        end
-                    end
-                end
-
                 default: state <= IDLE;
             endcase
         end
@@ -278,13 +232,13 @@ module floatmega328p
 
     fifo_buffer_64 #(
         .DATA_WIDTH(72),
-        .ADDR_WIDTH(5) // Depth 64: matches input FIFO so a full batch can never overflow
+        .ADDR_WIDTH(6) // Depth 64: matches input FIFO so a full batch can never overflow
     ) output_fifo (
         .clk        (clk_50mhz),
         .rst_n      (rst_n_sync),
-        .wr_en      (final_vld | wd_abort),
+        .wr_en      (final_vld),
         .rd_en      (out_fifo_rd_en),
-        .din        (wd_abort ? {8'h80, 64'd0} : {fpu_status_byte, final_res}),  // 0x80 = watchdog timeout
+        .din        ({fpu_status_byte, final_res}),
         .dout       (out_fifo_dout),
         .full       (out_fifo_full),
         .empty      (out_fifo_empty),

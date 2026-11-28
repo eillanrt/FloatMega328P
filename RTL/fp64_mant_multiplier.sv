@@ -3,12 +3,12 @@ module fp64_mant_mult #(
     parameter int LAT = 0
 )(
     input  logic             clk,
-    input  logic [W-1:0]     X,
-    input  logic [W-1:0]     Y,
+    input  logic [W-1:0]     a,
+    input  logic [W-1:0]     b,
     output logic [2*W-1:0]   R
 );
     logic [2*W-1:0] p;
-    assign p = X * Y;
+    assign p = a * b;
 
     generate
         if (LAT == 0) begin : g_comb
