@@ -37,12 +37,26 @@ You need:
 The library uses raw IEEE-754 binary64 values. It does not use the AVR's
 native floating-point types.
 
+## Default communication settings
+
+The default board and serial settings are:
+
+- Programmer/serial port: `COM9`
+- Programmer baud rate: `115200`
+- UART monitor baud rate: `115200`
+- SPI clock: `8 MHz`
+
+These defaults are used by the Makefile, firmware examples, and verification
+instructions. Override `PORT`, `BAUD`, or `MONITOR_BAUD` on a Make command when
+using different hardware.
+
 ## Files
 
 | File | Purpose |
 | --- | --- |
 | `main.cpp` | Example firmware and test program. |
 | `rand_scoreboard.cpp` | Binary UART bridge for host-driven randomized verification. |
+| `calculator_bridge.cpp` | Binary UART bridge for the calculator GUI demonstration. |
 | `scoreboard.cpp` | Self-contained fixed-test firmware for legacy board-side testing. |
 | `lib/FloatMega328P_Host.hpp` | Public host-library API. |
 | `lib/FloatMega328P_Host.cpp` | SPI, handshake, arithmetic, and printing implementation. |
@@ -73,6 +87,30 @@ int main(void) {
 ```
 
 `init()` initializes SPI, UART, the timer, and the FPGA handshake pins.
+
+## Logic-analyzer trace
+
+The default `main.cpp` example is also a simple logic-analyzer stimulus. It
+performs the four operations `2.0 + 3.0`, `2.0 - 3.0`, `2.0 * 3.0`, and
+`2.0 / 3.0` four times, with a 10 ms idle gap between operation sets, then
+prints one summary over UART. Trigger on the falling edge of SPI chip select
+and capture:
+
+| Signal | ATmega328P pin | Meaning |
+| --- | --- | --- |
+| CS | `PB2` / D10 | Start and end of each SPI frame |
+| MOSI | `PB3` / D11 | Command, opcode, and operands |
+| MISO | `PB4` / D12 | Received status and result |
+| SCK | `PB5` / D13 | 8 MHz SPI clock |
+| Command start | `PD7` / D7 | Short pulse after the command frame |
+| Result ready | `PB0` / D8 | FPGA-held-high result handshake |
+| FPGA ready | `PD4` / D4 | FPGA initialized and able to accept commands |
+
+Each operation contains a 17-byte command frame, a command-start pulse, a wait
+for the result-ready line, and a 9-byte response frame. The four operation
+opcodes make it possible to distinguish addition, subtraction, multiplication,
+and division in the analyzer. `FPGA ready` is asserted during normal operation
+and can be used as a startup/availability reference.
 
 ## Floating-Point Data
 
@@ -262,8 +300,7 @@ The host uses these ATmega328P pins:
 The host expects external pull-down resistors on `HS_TO_MCU` and
 `FPGA_IS_READY`. The host disables its internal pull-ups on these pins.
 
-SPI uses mode 0, MSB-first, at approximately 1 MHz when the AVR clock is
-16 MHz.
+SPI uses mode 0, MSB-first, at 8 MHz when the AVR clock is 16 MHz.
 
 ## How an Operation Works
 
@@ -327,27 +364,53 @@ or use `mingw32-make` with the same targets.
 
 ### 1. Configure the serial port
 
-Open `ATmega328P/Makefile` and set `PORT` to the ATmega328P port. For example:
+The Makefile defaults are `PORT=COM9`, `BAUD=115200`, and
+`MONITOR_BAUD=115200`. Override them consistently on any flash target:
 
-```make
-PORT = COM9
+```text
+make flash-benchmark PORT=COM9
+make flash-stress-test PORT=COM9
+make flash-latency PORT=COM9
+make flash-kalman PORT=COM9
 ```
 
-The programmer baud rate and the UART application baud rate are both
-`115200` by default. Close any serial monitor before flashing or running the
-Python scoreboard because only one program can use the COM port at a time.
+The `PORT` argument is optional when the default is correct. Close any serial
+monitor before flashing or running a Python verifier because only one program
+can use the COM port at a time.
 
 ### 2. Choose a firmware workflow
 
 | Goal | Build | Flash |
 | --- | --- | --- |
-| Run the simple example | `make compile-main` | `make run-main` |
-| Run the legacy board-side tests | `make compile-scoreboard` | `make run-scoreboard` |
-| Run randomized host-side tests | `make compile-rand-scoreboard` | `make run-rand-scoreboard` |
+| Run the simple example | `make build-main` | `make flash-main` |
+| Run the legacy board-side tests | `make build-scoreboard` | `make flash-scoreboard` |
+| Run randomized host-side tests | `make build-rand-scoreboard` | `make flash-rand-scoreboard` |
+| Run the calculator GUI bridge | `make build-calculator-bridge` | `make flash-calculator-bridge` |
+| Run the arithmetic benchmark | `make build-benchmark` | `make flash-benchmark` |
+| Run the arithmetic stress test | `make build-stress-test` | `make flash-stress-test` |
+| Run the operation latency test | `make build-latency` | `make flash-latency` |
+| Measure batch-size crossover | `make build-batch-crossover` | `make flash-batch-crossover` |
+| Run the Kalman benchmark | `make build-kalman` | `make flash-kalman` |
+| Run the Newton-Raphson demo | `make build-newton-raphson` | `make flash-newton-raphson` |
+| Run the batched Newton-Raphson benchmark | `make build-newton-raphson-benchmark` | `make flash-newton-raphson-benchmark` |
 
-The `run-*` targets automatically build the required firmware first, so the
-separate compile command is optional. The randomized workflow is the
+The `flash-*` targets automatically build the required firmware first, so the
+separate build command is optional. The randomized workflow is the
 recommended verification flow described below.
+
+The Newton-Raphson target demonstrates calculating `sqrt(2)` using
+`x_next = 0.5 * (x + 2 / x)`. It prints native AVR and FPGA values for every
+iteration, followed by accuracy and timing comparisons. The flash target is
+named `flash-newton-raphson`.
+
+For throughput testing across independent calculations, use:
+
+```text
+make flash-newton-raphson-benchmark
+```
+
+This batches the independent multiplication and division operations for four
+square roots, then performs the dependency-sensitive additions individually.
 
 ### 3. Run randomized verification
 
@@ -355,7 +418,7 @@ From the repository root, build and flash the binary UART bridge:
 
 ```bash
 cd ATmega328P
-make run-rand-scoreboard
+make flash-rand-scoreboard
 cd ..
 ```
 
@@ -363,7 +426,7 @@ Then run the Python scoreboard manually from the repository root. The default
 run performs 1000 transactions:
 
 ```bash
-python verification/rand_scoreboard.py --port COM9 --count 1000 --seed 12345
+python verification/rand_scoreboard.py --port COM9 --baud 115200 --count 1000 --seed 12345
 ```
 
 The Python program:
@@ -372,7 +435,7 @@ The Python program:
 2. Waits for the ATmega328P bootloader reset to finish.
 3. Generates random opcodes and 64-bit operands.
 4. Sends each 17-byte command to the ATmega328P.
-5. Receives the 9-byte result/status response.
+5. Receives the 9-byte `[result][status]` response.
 6. Compares the response with the RTL-compatible Python reference model.
 
 Use `--seed` to reproduce a run. Start with a small count while debugging:

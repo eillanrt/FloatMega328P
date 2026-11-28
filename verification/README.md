@@ -2,6 +2,24 @@
 
 This directory documents the verification approach for the FloatMega328P accelerator.
 
+## Default serial settings
+
+Verification commands use these defaults:
+
+- Port: `COM9`
+- Baud rate: `115200`
+
+The Makefile passes `PORT=COM9` and `MONITOR_BAUD=115200` to the Python
+verifiers unless they are overridden on the command line. For example:
+
+```bash
+cd ATmega328P
+make flash-kalman
+```
+
+Use `PORT=<port>` and `MONITOR_BAUD=<baud>` for a different board or UART
+configuration.
+
 ## Scoreboard-Based Verification on ATmega328P
 
 Since external simulation tools (ModelSim, cocotb) are not available, verification is performed directly on the ATmega328P using a scoreboard approach.
@@ -102,25 +120,111 @@ Add new test cases to the `test_cases[]` array in [ATmega328P/main.cpp](../ATmeg
 - **No NaN propagation**: Edge cases are handled with documented fallbacks
 - **Sequential testing**: Tests run one at a time with UART output delays
 
+## Kalman Filter Stress Benchmark
+
+The Kalman benchmark combines the arithmetic operations into a reproducible
+two-state constant-velocity filter. The firmware runs a native binary64
+baseline and the same state transition through the FPGA batch interface for
+256 measurements. It emits every state as six raw IEEE-754 binary64 words.
+`kalman.py` recomputes the reference model, checks native and offloaded states
+bit-for-bit, and reports maximum ULP distance and cumulative absolute error.
+
+Build and run it with:
+
+```bash
+cd ATmega328P
+make flash-kalman PORT=COM9
+```
+
+Exact bit mismatches and ULP distances are always reported. The validator
+allows small, bounded cross-platform rounding differences between the AVR
+floating-point library, FPGA arithmetic, and desktop Python reference; it
+fails when the run is incomplete or the maximum divergence exceeds 2048 ULP.
+
+The Kalman firmware explicitly flushes binary64 subnormal values to signed
+zero on the software path and before and after FPGA operations. This workload
+stays in the normal binary64 range, so FTZ does not change its expected
+values. The benchmark uses a hybrid execution path: independent prediction and
+covariance multiplications use small batches, while dependency-sensitive
+additions, divisions, and state corrections remain individual operations.
+This avoids the overhead of batching every dependency stage.
+
+The optimized filter stores the covariance symmetrically (`p10 = p01`), which
+is valid for this constant-velocity model and removes duplicate covariance
+operations without changing the model.
+
+## Batch-Size Crossover Benchmark
+
+The batch crossover benchmark runs five warm-up trials and 30 measured trials
+for batch sizes 1, 2, 4, 8, 16, 32, and 50. The firmware emits raw timing
+samples; `batch_crossover.py` reports median, minimum, maximum, P25, P75, IQR,
+time per result, throughput, and speedup. It identifies the first stable
+crossover where the FPGA median is faster than the native AVR median at that
+batch size and every larger tested size.
+
+Native timing covers AVR arithmetic only. FPGA timing covers the complete
+`execute_batch` transaction, including AVR control, SPI transfers, handshake
+waits, FPGA arithmetic, and result reads. Keep profiling disabled for the
+official crossover measurements.
+
+Run it with:
+
+```bash
+cd ATmega328P
+make flash-batch-crossover PORT=COM9
+```
+
+## Newton-Raphson demonstration
+
+For a layperson-friendly demonstration, the project includes a square-root
+calculation using:
+
+```text
+x_next = 0.5 * (x + 2 / x)
+```
+
+The firmware calculates `sqrt(2)` from an initial guess of `1.0`. The terminal
+shows each iteration from both the native AVR and FPGA paths, then reports the
+final answer, ULP error, and execution time:
+
+```bash
+cd ATmega328P
+make flash-newton-raphson
+```
+
+This uses the default `COM9` port and `115200` baud rate. The target name uses
+the standard `newton-raphson` spelling.
+
+For the optimized throughput version, run:
+
+```bash
+cd ATmega328P
+make flash-newton-raphson-benchmark
+```
+
+It evaluates four independent square roots and batches eight independent
+FPGA operations per iteration. The dependency-sensitive additions remain
+individual operations so the numerical method stays correct.
+
 ## Randomized UART Scoreboard
 
 For host-driven randomized verification, flash the binary UART bridge:
 
 ```bash
 cd ATmega328P
-make compile-rand-scoreboard
-make run-rand-scoreboard
+make build-rand-scoreboard
+make flash-rand-scoreboard
 ```
 
-Then run the Python oracle manually from the repository root. The default port
-is `COM3`; pass `--port` for the port used by the board:
+Then run the Python oracle manually from the repository root. The default port is `COM9` and the default baud rate is `115200`; pass
+`--port` or `--baud` for a different board:
 
 ```bash
-python verification/rand_scoreboard.py --port COM3 --count 1000 --seed 12345
+python verification/rand_scoreboard.py --port COM9 --baud 115200 --count 1000 --seed 12345
 ```
 
-The Python process generates each transaction, sends the 17-byte command
-`[opcode][operand A][operand B]`, receives the 9-byte response
-`[result][status]`, and compares it with its reduced binary64 reference model.
-Use `--seed` to reproduce a failing run. `--no-unsupported` restricts random
-operands to finite, non-special values.
+The Python process sends each 17-byte command (`[opcode][operand A][operand B]`)
+and receives a 9-byte response (`[result][status]`). It compares each response
+with its reduced binary64 reference model. Use `--seed` to reproduce a failing
+run and `--no-unsupported` to restrict random operands to finite, non-special
+values.

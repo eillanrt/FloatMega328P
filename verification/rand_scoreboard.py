@@ -1,6 +1,7 @@
 #!/usr/bin/env python
 
 import argparse
+from collections import defaultdict
 import math
 import random
 import struct
@@ -25,6 +26,22 @@ def float_to_bits(value):
 
 def is_unsupported(value):
     return ((value >> 52) & 0x7FF) == 0x7FF
+
+
+def is_zero(value):
+    return (value & ((1 << 63) - 1)) == 0
+
+
+def categorize_operand(value):
+    exponent = (value >> 52) & 0x7FF
+    fraction = value & ((1 << 52) - 1)
+    sign = "-" if (value >> 63) else "+"
+    
+    if exponent == 0x7FF:
+        return "NaN" if fraction != 0 else f"{sign}Inf"
+    if exponent == 0:
+        return "Subnormal" if fraction != 0 else "Zero"
+    return "Normal"
 
 
 def expected_response(operand_a, operand_b, op_code):
@@ -69,10 +86,17 @@ def random_operand(rng, include_unsupported):
     choice = rng.random()
     if choice < 0.08:
         return 0
-    if include_unsupported and choice < 0.12:
-        return (rng.getrandbits(1) << 63) | (0x7FF << 52) | rng.getrandbits(52)
-    if include_unsupported and choice < 0.16:
-        return (rng.getrandbits(1) << 63) | rng.getrandbits(52)
+    
+    if include_unsupported:
+        # Infinity (exponent 0x7FF, fraction 0)
+        if choice < 0.10:
+            return (rng.getrandbits(1) << 63) | (0x7FF << 52)
+        # NaN (exponent 0x7FF, fraction non-zero)
+        if choice < 0.12:
+            return (rng.getrandbits(1) << 63) | (0x7FF << 52) | (rng.getrandbits(52) | 1)
+        # Subnormal (exponent 0, fraction non-zero)
+        if choice < 0.16:
+            return (rng.getrandbits(1) << 63) | (rng.getrandbits(52) | 1)
 
     exponent = rng.randint(1, 0x7FE)
     fraction = rng.getrandbits(52)
@@ -92,7 +116,7 @@ def read_response(ser):
 
 def parse_args():
     parser = argparse.ArgumentParser(description="Randomized FloatMega328P UART scoreboard")
-    parser.add_argument("--port", default="COM3", help="UART port")
+    parser.add_argument("--port", default="COM9", help="UART port (default: COM9)")
     parser.add_argument("--baud", type=int, default=115200, help="UART baud rate")
     parser.add_argument("--timeout", type=float, default=2.0, help="UART read timeout in seconds")
     parser.add_argument(
@@ -115,11 +139,18 @@ def main():
     args = parse_args()
     if args.count < 1:
         raise ValueError("--count must be at least 1")
-
     seed = args.seed if args.seed is not None else random.SystemRandom().randrange(2**32)
     rng = random.Random(seed)
     passed = 0
     failed = 0
+    failed_tests = []
+    
+    bin_counts = {1: 0, 2: 0, 3: 0, 4: 0, 5: 0}
+    
+    # Detailed tracking for individual categories
+    bin_details_2 = defaultdict(int)
+    bin_details_3 = defaultdict(int)
+    bin_details_4 = defaultdict(int)
 
     print(f"Transactions: {args.count}")
     print(f"Seed: {seed}")
@@ -133,6 +164,27 @@ def main():
             op_code = rng.choice(OPERATIONS)
             operand_a = random_operand(rng, not args.no_unsupported)
             operand_b = random_operand(rng, not args.no_unsupported)
+            
+            type_a = categorize_operand(operand_a)
+            type_b = categorize_operand(operand_b)
+            
+            unsupported_a = type_a in ("+Inf", "-Inf", "NaN", "Subnormal")
+            unsupported_b = type_b in ("+Inf", "-Inf", "NaN", "Subnormal")
+            
+            if unsupported_a and unsupported_b:
+                bin_counts[4] += 1
+                bin_details_4[f"{type_a} x {type_b}"] += 1
+            elif unsupported_a:
+                bin_counts[2] += 1
+                bin_details_2[type_a] += 1
+            elif unsupported_b:
+                bin_counts[3] += 1
+                bin_details_3[type_b] += 1
+            elif op_code == 3 and type_b == "Zero":
+                bin_counts[5] += 1
+            else:
+                bin_counts[1] += 1
+                
             expected_result, expected_status = expected_response(
                 operand_a, operand_b, op_code
             )
@@ -142,6 +194,7 @@ def main():
 
             ser.write(command)
             ser.flush()
+
             actual_result, actual_status = read_response(ser)
 
             if (actual_result, actual_status) == (expected_result, expected_status):
@@ -150,6 +203,18 @@ def main():
             else:
                 failed += 1
                 outcome = "FAIL"
+                failed_tests.append(
+                    (
+                        index,
+                        op_code,
+                        operand_a,
+                        operand_b,
+                        actual_result,
+                        actual_status,
+                        expected_result,
+                        expected_status,
+                    )
+                )
 
             print(
                 f"[{index:04d}] {OPERATION_NAMES[op_code]} "
@@ -159,9 +224,10 @@ def main():
                 f"{outcome}"
             )
 
+    print("\n\n=== FloatMega328P Randomized Scoreboard ===")
     if failed == 0:
         print(r"""
- _____ _____ ____ _____   ____   _    ____ ____
+ _____ _____ ____ _____    ____   _    ____ ____ 
 |_   _| ____/ ___|_   _|  |  _ \ / \  / ___/ ___|
   | | |  _| \___ \ | |    | |_) / _ \ \___ \___ \
   | | | |___ ___) || |    |  __/ ___ \ ___) |__) |
@@ -169,7 +235,7 @@ def main():
 """)
     else:
         print(r"""
- _____ _____ ____ _____   _____ _    ___ _
+ _____ _____ ____ _____   _____ _    ___ _ 
 |_   _| ____/ ___|_   _|  |  ___/ \  |_ _| |
   | | |  _| \___ \ | |    | |_ / _ \  | || |
   | | | |___ ___) || |    |  _/ ___ \ | || |___
@@ -180,6 +246,44 @@ def main():
     print(f"Total: {passed + failed}")
     print(f"Passed: {passed}")
     print(f"Failed: {failed}")
+    if failed_tests:
+        print("Failed Tests")
+        for (
+            index,
+            op_code,
+            operand_a,
+            operand_b,
+            actual_result,
+            actual_status,
+            expected_result,
+            expected_status,
+        ) in failed_tests:
+            print(
+                f"[{index:04d}] {OPERATION_NAMES[op_code]} "
+                f"A=0x{operand_a:016X} B=0x{operand_b:016X} "
+                f"RESULT=0x{actual_result:016X}/0x{actual_status:02X} "
+                f"EXPECTED=0x{expected_result:016X}/0x{expected_status:02X}"
+            )
+            
+    print("\nBin Summary")
+    print(f"Bin 1: (normal operands): {bin_counts[1]}")
+    
+    print(f"Bin 2: (operand A unsupported): {bin_counts[2]}")
+    for k in ("+Inf", "-Inf", "NaN", "Subnormal"):
+        if bin_details_2[k] > 0:
+            print(f"  {k}: {bin_details_2[k]}")
+            
+    print(f"Bin 3: (operand B unsupported): {bin_counts[3]}")
+    for k in ("+Inf", "-Inf", "NaN", "Subnormal"):
+        if bin_details_3[k] > 0:
+            print(f"  {k}: {bin_details_3[k]}")
+            
+    print(f"Bin 4: (both operands unsupported): {bin_counts[4]}")
+    for k, v in bin_details_4.items():
+        print(f"  {k}: {v}")
+            
+    print(f"Bin 5: (division by zero): {bin_counts[5]}")
+    
     raise SystemExit(1 if failed else 0)
 
 

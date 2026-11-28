@@ -1,5 +1,4 @@
-// Batch top for the complete FP64 FPU (Add/Sub/Mul/Div).
-// Fully integrated with continuous batch flow.
+// Fully integrated with deadlock-free state machine and continuous batch flow.
 module floatmega328p
 (
     input  logic clk_50mhz,
