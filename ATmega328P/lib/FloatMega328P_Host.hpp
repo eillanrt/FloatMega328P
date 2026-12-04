@@ -1,3 +1,6 @@
+
+// floatmega328p.hpp
+
 #ifndef FLOATMEGA328P_HOST_HPP
 #define FLOATMEGA328P_HOST_HPP
 #include <stdint.h>
@@ -12,9 +15,13 @@
 #define ENABLE_PROFILING 0
 #endif
 
-// Hardware SPI clock on a 16 MHz AVR: 4 (fosc/4) or 8 (fosc/2)
+// Hardware SPI clock on a 16 MHz AVR (supports 250, 500, 1000, 2000, 4000, or 8000 kHz via FLOATMEGA328P_SPI_KHZ)
 #ifndef FLOATMEGA328P_SPI_MHZ
 #define FLOATMEGA328P_SPI_MHZ 8
+#endif
+
+#ifndef FLOATMEGA328P_SPI_KHZ
+#define FLOATMEGA328P_SPI_KHZ (FLOATMEGA328P_SPI_MHZ * 1000UL)
 #endif
 
 struct FloatMega328P_TransactionTiming {
@@ -46,9 +53,9 @@ class FloatMega328P_Host {
         uint64_t mul(const uint64_t& A, const uint64_t& B);
         uint64_t div(const uint64_t& A, const uint64_t& B);
 
-        // Batched operation: returns false on bad size or handshake timeout (status = 0xFF).
+        // Batched operation: returns false on bad size (> 50), unread prior results, or handshake timeout (status = 0xFF).
         // status_array[i] receives the per-operation status byte.
-        // batch_size must not exceed the FPGA input FIFO depth.
+        // batch_size must not exceed MAX_BATCH (50) or the FPGA input FIFO depth.
         bool execute_batch(const uint64_t* A_array, const uint64_t* B_array, const uint8_t* op_array, uint64_t* result_array, uint8_t* status_array, uint16_t batch_size);
         
         uint8_t get_status() const { return status; }
