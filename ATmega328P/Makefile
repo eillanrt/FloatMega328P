@@ -29,6 +29,7 @@ GAUSS_JORDAN_SCRIPT = ../verification/gauss_jordan.py
 GAUSS_JORDAN_BENCHMARK_SCRIPT = ../verification/gauss_jordan_benchmark.py
 
 CXXFLAGS = -mmcu=$(MCU) -DF_CPU=$(F_CPU) -Os -Wall -Wextra -mdouble=64 $(INCLUDES)
+STRESS_BATCH_FLAGS = -DFLOATMEGA328P_SPI_KHZ=8000 -DTOTAL_OPS=100000UL -DRUNS=3
 
 # The applications use the same library sources but have different
 # entry points and output files.
@@ -42,6 +43,8 @@ BENCHMARK_LIB_OBJS = benchmark_FloatMega328P_Host.o \
                      $(filter-out lib/FloatMega328P_Host.o,$(LIB_OBJS))
 KALMAN_LIB_OBJS = kalman_FloatMega328P_Host.o \
                   $(filter-out lib/FloatMega328P_Host.o,$(LIB_OBJS))
+STRESS_BATCH_LIB_OBJS = stress_batch_FloatMega328P_Host.o \
+                        $(filter-out lib/FloatMega328P_Host.o,$(LIB_OBJS))
 MAIN_ELF = main.elf
 MAIN_HEX = main.hex
 SCOREBOARD_ELF = scoreboard.elf
@@ -66,15 +69,22 @@ GAUSS_JORDAN_BENCHMARK_ELF = gauss_jordan_benchmark.elf
 GAUSS_JORDAN_BENCHMARK_HEX = gauss_jordan_benchmark.hex
 LATENCY_ELF = latency.elf
 LATENCY_HEX = latency.hex
+OBJ_3_4_ELF = obj.3.4.elf
+OBJ_3_4_HEX = obj.3.4.hex
+OBJ_3_8_ELF = obj.3.8.elf
+OBJ_3_8_HEX = obj.3.8.hex
+STRESS_BATCH_ELF = stress_batch_3_4_3_6.elf
+STRESS_BATCH_HEX = stress_batch_3_4_3_6.hex
 
 .PHONY: all build-main build-scoreboard build-rand-scoreboard build-calculator-bridge \
     build-benchmark build-kalman build-stress-test build-batch-crossover build-newton-raphson \
     build-newton-raphson-benchmark build-gauss-jordan \
-    build-gauss-jordan-benchmark build-latency \
+    build-gauss-jordan-benchmark build-latency build-obj-3-4 build-obj-3-8 build-stress-batch \
     flash-main flash-scoreboard flash-rand-scoreboard flash-calculator-bridge flash-benchmark \
     flash-kalman flash-stress-test flash-batch-crossover flash-newton-raphson \
     flash-newton-raphson-benchmark flash-gauss-jordan \
-    flash-gauss-jordan-benchmark flash-latency monitor clean FORCE
+    flash-gauss-jordan-benchmark flash-latency flash-obj-3-4 flash-obj-3-8 \
+    flash-stress-batch monitor clean FORCE
 
 # Build the simple library-usage example by default.
 all: build-main
@@ -117,6 +127,15 @@ build-gauss-jordan-benchmark: $(GAUSS_JORDAN_BENCHMARK_HEX)
 build-latency: $(LATENCY_HEX)
 	$(SIZE) $(LATENCY_ELF)
 
+build-obj-3-4: $(OBJ_3_4_HEX)
+	$(SIZE) $(OBJ_3_4_ELF)
+
+build-obj-3-8: $(OBJ_3_8_HEX)
+	$(SIZE) $(OBJ_3_8_ELF)
+
+build-stress-batch: $(STRESS_BATCH_HEX)
+	$(SIZE) $(STRESS_BATCH_ELF)
+
 # Flash the selected application; verifier targets also run their host checker.
 flash-main: $(MAIN_HEX)
 	$(FLASH) -U flash:w:$(MAIN_HEX):i
@@ -132,6 +151,15 @@ flash-calculator-bridge: $(CALCULATOR_BRIDGE_HEX)
 
 flash-latency: $(LATENCY_HEX)
 	$(FLASH) -U flash:w:$(LATENCY_HEX):i
+
+flash-obj-3-4: $(OBJ_3_4_HEX)
+	$(FLASH) -U flash:w:$(OBJ_3_4_HEX):i
+
+flash-obj-3-8: $(OBJ_3_8_HEX)
+	$(FLASH) -U flash:w:$(OBJ_3_8_HEX):i
+
+flash-stress-batch: $(STRESS_BATCH_HEX)
+	$(FLASH) -U flash:w:$(STRESS_BATCH_HEX):i
 
 flash-benchmark: FORCE
 	$(MAKE) clean
@@ -214,6 +242,21 @@ $(GAUSS_JORDAN_BENCHMARK_ELF): gauss_jordan_benchmark.o $(KALMAN_LIB_OBJS)
 $(LATENCY_ELF): latency.o $(LIB_OBJS)
 	$(CXX) -mmcu=$(MCU) $^ -o $@
 
+$(OBJ_3_4_ELF): obj.3.4.o $(LIB_OBJS)
+	$(CXX) -mmcu=$(MCU) $^ -o $@
+
+$(OBJ_3_8_ELF): obj.3.8.o $(LIB_OBJS)
+	$(CXX) -mmcu=$(MCU) $^ -o $@
+
+stress_batch_3_4_3_6.o: stress_batch\ 3.4-3.6.cpp
+	$(CXX) $(CXXFLAGS) $(STRESS_BATCH_FLAGS) -c "$<" -o "$@"
+
+stress_batch_FloatMega328P_Host.o: lib/FloatMega328P_Host.cpp
+	$(CXX) $(CXXFLAGS) -DFLOATMEGA328P_SPI_KHZ=8000 -c $< -o $@
+
+$(STRESS_BATCH_ELF): stress_batch_3_4_3_6.o $(STRESS_BATCH_LIB_OBJS)
+	$(CXX) -mmcu=$(MCU) $^ -o $@
+
 $(MAIN_HEX): $(MAIN_ELF)
 	$(OBJCOPY) -O ihex -R .eeprom $< $@
 
@@ -250,6 +293,15 @@ $(GAUSS_JORDAN_BENCHMARK_HEX): $(GAUSS_JORDAN_BENCHMARK_ELF)
 $(LATENCY_HEX): $(LATENCY_ELF)
 	$(OBJCOPY) -O ihex -R .eeprom $< $@
 
+$(OBJ_3_4_HEX): $(OBJ_3_4_ELF)
+	$(OBJCOPY) -O ihex -R .eeprom $< $@
+
+$(OBJ_3_8_HEX): $(OBJ_3_8_ELF)
+	$(OBJCOPY) -O ihex -R .eeprom $< $@
+
+$(STRESS_BATCH_HEX): $(STRESS_BATCH_ELF)
+	$(OBJCOPY) -O ihex -R .eeprom $< $@
+
 # Read serial output using Python's built-in serial monitor
 monitor:
 	python -m serial.tools.miniterm $(PORT) $(MONITOR_BAUD)
@@ -258,6 +310,7 @@ clean:
 	rm -f main.o scoreboard.o rand_scoreboard.o benchmark.o $(LIB_OBJS) \
 	    benchmark_FloatMega328P_Host.o \
 	    kalman_FloatMega328P_Host.o \
+	    stress_batch_FloatMega328P_Host.o \
 	    $(MAIN_ELF) $(MAIN_HEX) \
 	    $(SCOREBOARD_ELF) $(SCOREBOARD_HEX) \
 	    $(RAND_SCOREBOARD_ELF) $(RAND_SCOREBOARD_HEX) \
@@ -271,4 +324,7 @@ clean:
 	    gauss_jordan.o $(GAUSS_JORDAN_ELF) $(GAUSS_JORDAN_HEX) \
 	    gauss_jordan_benchmark.o $(GAUSS_JORDAN_BENCHMARK_ELF) \
 	    $(GAUSS_JORDAN_BENCHMARK_HEX) \
-	    latency.o $(LATENCY_ELF) $(LATENCY_HEX)
+	    latency.o $(LATENCY_ELF) $(LATENCY_HEX) \
+	    obj.3.4.o $(OBJ_3_4_ELF) $(OBJ_3_4_HEX) \
+	    obj.3.8.o $(OBJ_3_8_ELF) $(OBJ_3_8_HEX) \
+	    stress_batch_3_4_3_6.o $(STRESS_BATCH_ELF) $(STRESS_BATCH_HEX)

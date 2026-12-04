@@ -1,3 +1,5 @@
+// floatmega328p.cpp
+
 #include <stdio.h>
 #include <avr/io.h>
 #include <util/delay.h>
@@ -40,12 +42,27 @@ void FloatMega328P_Host::init() {
     Timer::init();
 
     // Hardware SPI clock (SPI mode 0 stays as configured by SPI::init)
-    SPCR &= ~((1 << SPR1) | (1 << SPR0));
-#if FLOATMEGA328P_SPI_MHZ == 8
-    SPSR |= (1 << SPI2X);      // fosc/2 = 8 MHz
-#else
-    SPSR &= ~(1 << SPI2X);     // fosc/4 = 4 MHz
+#ifndef FLOATMEGA328P_SPI_KHZ
+#define FLOATMEGA328P_SPI_KHZ (FLOATMEGA328P_SPI_MHZ * 1000UL)
 #endif
+
+#if   FLOATMEGA328P_SPI_KHZ == 8000
+    const uint8_t spr = 0, x2 = 1;
+#elif FLOATMEGA328P_SPI_KHZ == 4000
+    const uint8_t spr = 0, x2 = 0;
+#elif FLOATMEGA328P_SPI_KHZ == 2000
+    const uint8_t spr = 1, x2 = 1;
+#elif FLOATMEGA328P_SPI_KHZ == 1000
+    const uint8_t spr = 1, x2 = 0;
+#elif FLOATMEGA328P_SPI_KHZ == 500
+    const uint8_t spr = 2, x2 = 1;
+#elif FLOATMEGA328P_SPI_KHZ == 250
+    const uint8_t spr = 2, x2 = 0;
+#else
+    #error "Unsupported SPI rate"
+#endif
+    SPCR = (SPCR & ~((1 << SPR1) | (1 << SPR0))) | (spr << SPR0);
+    SPSR = x2 ? (1 << SPI2X) : 0;
 
     // Set HS_to_FPGA as output, set to LOW by default
     DDRD |= (1 << HS_TO_FPGA_PIN);
@@ -126,13 +143,11 @@ uint64_t FloatMega328P_Host::_execute(const uint64_t& A, const uint64_t& B, uint
 }
 
 // Batch: N packets in (CS toggled per packet), one start pulse, N results out (CS toggled per result).
-bool FloatMega328P_Host::execute_batch(const uint64_t* A_array, const uint64_t* B_array, const uint8_t* op_array, uint64_t* result_array, uint8_t* status_array, uint16_t batch_size) {
-    if (batch_size == 0) {
-        status = 0xFF;
-        return false;
-    }
+#define MAX_BATCH 50
 
-    if (!wait_fpga_ready()) {
+bool FloatMega328P_Host::execute_batch(const uint64_t* A_array, const uint64_t* B_array, const uint8_t* op_array, uint64_t* result_array, uint8_t* status_array, uint16_t batch_size) {
+    if (batch_size == 0 || batch_size > MAX_BATCH || !wait_fpga_ready() ||
+        (PINB & (1 << HS_TO_MCU_PIN))) {    // unread results from an earlier batch
         status = 0xFF;
         return false;
     }
