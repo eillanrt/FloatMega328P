@@ -18,6 +18,7 @@ This manual explains how to use the library from an AVR program.
 - [Arithmetic API](#arithmetic-api)
 - [Status API](#status-api)
 - [Printing API](#printing-api)
+- [Batched API](#batched-api)
 - [Advanced `_execute()` Function](#advanced-_execute-function)
 - [Hardware Connections](#hardware-connections)
 - [How an Operation Works](#how-an-operation-works)
@@ -54,7 +55,7 @@ using different hardware.
 
 | File | Purpose |
 | --- | --- |
-| `main.cpp` | Example firmware and test program. |
+| `main.cpp` | One-shot 2.5 x 2.0 Signal Tap/MUL test. |
 | `rand_scoreboard.cpp` | Binary UART bridge for host-driven randomized verification. |
 | `calculator_bridge.cpp` | Binary UART bridge for the calculator GUI demonstration. |
 | `scoreboard.cpp` | Self-contained fixed-test firmware for legacy board-side testing. |
@@ -88,13 +89,12 @@ int main(void) {
 
 `init()` initializes SPI, UART, the timer, and the FPGA handshake pins.
 
-## Logic-analyzer trace
+## Signal-tap test
 
-The default `main.cpp` example is also a simple logic-analyzer stimulus. It
-performs the four operations `2.0 + 3.0`, `2.0 - 3.0`, `2.0 * 3.0`, and
-`2.0 / 3.0` four times, with a 10 ms idle gap between operation sets, then
-prints one summary over UART. Trigger on the falling edge of SPI chip select
-and capture:
+The current `main.cpp` is a single-operation logic-analyzer and board test.
+It sends `2.5 * 2.0 = 5.0` exactly once, waits for the result, prints the
+actual result/status and PASS/FAIL result, then leaves the MCU idle. Trigger
+on the falling edge of SPI chip select and capture:
 
 | Signal | ATmega328P pin | Meaning |
 | --- | --- | --- |
@@ -106,11 +106,9 @@ and capture:
 | Result ready | `PB0` / D8 | FPGA-held-high result handshake |
 | FPGA ready | `PD4` / D4 | FPGA initialized and able to accept commands |
 
-Each operation contains a 17-byte command frame, a command-start pulse, a wait
-for the result-ready line, and a 9-byte response frame. The four operation
-opcodes make it possible to distinguish addition, subtraction, multiplication,
-and division in the analyzer. `FPGA ready` is asserted during normal operation
-and can be used as a startup/availability reference.
+The operation contains a 17-byte command frame, a command-start pulse, a wait
+for the result-ready line, and a 9-byte response frame. `FPGA ready` is asserted
+during normal operation and can be used as a startup/availability reference.
 
 ## Floating-Point Data
 
@@ -252,6 +250,35 @@ Status: 00000000
 The static functions can be called without an object. The object functions
 read the current host state.
 
+## Batched API
+
+Independent operations can be submitted in one FIFO-backed batch:
+
+```cpp
+bool execute_batch(
+    const uint64_t* A_array,
+    const uint64_t* B_array,
+    const uint8_t* op_array,
+    uint64_t* result_array,
+    uint8_t* status_array,
+    uint16_t batch_size);
+```
+
+`batch_size` must be from 1 through 50. The method sends every 17-byte command
+with its own SPI chip-select frame, pulses `HS_TO_FPGA` once, waits for
+`HS_TO_MCU`, and then reads every 9-byte result/status frame. Per-operation
+statuses are written to `status_array`.
+
+The method rejects:
+
+- an empty batch;
+- a batch larger than 50;
+- a batch when FPGA-ready is not asserted;
+- a batch while result-ready remains HIGH from unread prior results; and
+- a result-ready timeout.
+
+On rejection or timeout it sets the host status to `0xFF` and returns `false`.
+
 ## Advanced `_execute()` Function
 
 The library also exposes this lower-level function:
@@ -382,17 +409,21 @@ can use the COM port at a time.
 
 | Goal | Build | Flash |
 | --- | --- | --- |
-| Run the simple example | `make build-main` | `make flash-main` |
+| Run the 2.5 x 2.0 Signal Tap test | `make build-main` | `make flash-main` |
 | Run the legacy board-side tests | `make build-scoreboard` | `make flash-scoreboard` |
 | Run randomized host-side tests | `make build-rand-scoreboard` | `make flash-rand-scoreboard` |
 | Run the calculator GUI bridge | `make build-calculator-bridge` | `make flash-calculator-bridge` |
 | Run the arithmetic benchmark | `make build-benchmark` | `make flash-benchmark` |
 | Run the arithmetic stress test | `make build-stress-test` | `make flash-stress-test` |
 | Run the operation latency test | `make build-latency` | `make flash-latency` |
-| Measure batch-size crossover | `make build-batch-crossover` | `make flash-batch-crossover` |
 | Run the Kalman benchmark | `make build-kalman` | `make flash-kalman` |
 | Run the Newton-Raphson demo | `make build-newton-raphson` | `make flash-newton-raphson` |
 | Run the batched Newton-Raphson benchmark | `make build-newton-raphson-benchmark` | `make flash-newton-raphson-benchmark` |
+| Run the 2x2 Gauss-Jordan demo | `make build-gauss-jordan` | `make flash-gauss-jordan` |
+| Run the Gauss-Jordan scaling benchmark | `make build-gauss-jordan-benchmark` | `make flash-gauss-jordan-benchmark` |
+| Run objective 3.4 fault tests | `make build-obj-3-4` | `make flash-obj-3-4` |
+| Run objective 3.8 FIFO tests | `make build-obj-3-8` | `make flash-obj-3-8` |
+| Run the batched stress test | `make build-stress-batch` | `make flash-stress-batch` |
 
 The `flash-*` targets automatically build the required firmware first, so the
 separate build command is optional. The randomized workflow is the
@@ -409,8 +440,9 @@ For throughput testing across independent calculations, use:
 make flash-newton-raphson-benchmark
 ```
 
-This batches the independent multiplication and division operations for four
-square roots, then performs the dependency-sensitive additions individually.
+This batches independent multiplication and division operations for four
+square roots, with up to 16 operations per batch. The benchmark variant also
+batches the independent additions instead of keeping them individual.
 
 ### 3. Run randomized verification
 

@@ -92,6 +92,11 @@ def bits_to_float(value):
     return struct.unpack(">d", struct.pack(">Q", value))[0]
 
 
+def format_number(value):
+    """Display a float with the shortest decimal that round-trips to binary64."""
+    return repr(value)
+
+
 def make_command(left, right, operation):
     """Build the 17-byte command consumed by calculator_bridge.cpp."""
     try:
@@ -491,19 +496,19 @@ class CalculatorApp:
             self._set_status_dot(WARN)
             self.result_label.configure(fg=WARN)
         else:
-            self.result.set(f"{result:g}")
+            self.result.set(format_number(result))
             self.status.set("Calculated by the FPGA")
             self._set_status_dot(OK)
             self.result_label.configure(fg=TEXT)
         self.details.set(
-            f"{left:g} {operation} {right:g} = "
+            f"{format_number(left)} {operation} {format_number(right)} = "
             f"{self._format_operand(result)}\n"
             f"status: 0x{status:02X}   |   result bits: 0x{result_bits:016X}"
         )
 
     @staticmethod
     def _format_operand(value):
-        return f"{value:g}"
+        return format_number(value)
 
     def close(self):
         if self.serial_port is not None and self.serial_port.is_open:
