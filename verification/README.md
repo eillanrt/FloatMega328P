@@ -126,3 +126,9 @@ python -m pip install pyserial
 
 Do not open a serial monitor on the calculator COM port while the GUI is
 connected.
+
+The GUI displays finite values using Python's shortest round-tripping decimal
+representation, so the displayed value retains the full precision of the
+returned binary64 bits instead of being rounded to six significant digits.
+This improves display fidelity; it does not change or compensate for the
+FPGA's arithmetic limitations.
