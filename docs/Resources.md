@@ -80,7 +80,7 @@ not a replacement for the SN74LVC245A level shifter.
 
 ## ATmega328P / Arduino Nano
 
-- [Arduino Nano (ATmega328P) pinout reference](https://www.flywing-tech.com/blog/arduino-nano-pinout-explained-power-pins-and-practical-examples/)
+- [Arduino Nano (ATmega328P) pinout reference](https://docs.arduino.cc/resources/pinouts/A000005-full-pinout.pdf)
   - convenient reference for locating the Nano's SPI, UART, power, and general
   I/O pins. Confirm the final pin assignments against the project schematic and
   the specific board revision being used.
