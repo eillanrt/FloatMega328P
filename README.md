@@ -142,21 +142,18 @@ hardware. The FPGA SPI interface is compatible with the ATmega328P's default
 5. Use [Resources.md](docs/Resources.md) for board documentation, schematics,
    component datasheets, and pinout references.
 
-## Simple numerical demonstration
+## Newton-Raphson square-root demonstrations
 
-For a short public demonstration, run the Newton-Raphson square-root example:
+For a short step-by-step demonstration, run:
 
 ```text
 cd ATmega328P
 make flash-newton-raphson
 ```
 
-It calculates `sqrt(2)` repeatedly using `x_next = 0.5 * (x + 2 / x)`.
-The terminal shows every iteration from the native ATmega328P software path
-and the FloatMega328P FPGA path side by side, followed by the final answer,
-ULP accuracy, and execution time. This demonstrates the FPU without requiring
-matrix or Kalman-filter knowledge. The target uses the requested
-`newton-raphson` spelling.
+It calculates `sqrt(2)` repeatedly using
+`x_next = 0.5 * (x + 2 / x)`. The host checker prints the native AVR and FPGA
+iteration values, ULP accuracy, status, and timing.
 
 For the optimized throughput demonstration, use:
 
@@ -165,9 +162,31 @@ cd ATmega328P
 make flash-newton-raphson-benchmark
 ```
 
-This version calculates four square roots and batches the independent FPGA
-operations. It is intended to show throughput; the regular target is better
-when explaining the algorithm step by step.
+This version calculates four square roots and uses `execute_batch()` for
+independent multiplication/division stages and, in the fully batched variant,
+the additions. It is intended for throughput comparison rather than step-by-step
+explanation.
+
+## Additional application benchmarks
+
+The Makefile also provides:
+
+```text
+make flash-benchmark
+make flash-stress-test
+make flash-kalman
+make flash-gauss-jordan
+make flash-gauss-jordan-benchmark
+make flash-latency
+make flash-stress-batch
+make flash-obj-3-4
+make flash-obj-3-8
+```
+
+Targets such as `flash-benchmark`, `flash-stress-test`, `flash-kalman`,
+`flash-gauss-jordan`, and `flash-gauss-jordan-benchmark` automatically run
+their matching Python checker after flashing. Separate build targets are
+available in [ATmega328P/README.md](ATmega328P/README.md).
 
 ## Calculator GUI demonstration
 
