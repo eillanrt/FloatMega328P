@@ -1,6 +1,3 @@
-
-// floatmega328p.hpp
-
 #ifndef FLOATMEGA328P_HOST_HPP
 #define FLOATMEGA328P_HOST_HPP
 #include <stdint.h>
