@@ -141,6 +141,8 @@ hardware. The FPGA SPI interface is compatible with the ATmega328P's default
    scoreboards or benchmarks.
 5. Use [Resources.md](docs/Resources.md) for board documentation, schematics,
    component datasheets, and pinout references.
+6. Use [results.md](docs/results.md) for the machine-readable benchmark and
+   verification result export.
 
 ## Newton-Raphson square-root demonstrations
 
