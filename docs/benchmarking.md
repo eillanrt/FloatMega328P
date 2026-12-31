@@ -23,7 +23,7 @@ The project evaluates both:
 
 The important principle is that FPGA performance must include communication overhead:
 
-$$
+```math
 T_{\text{offload}}
 =
 T_{\text{ready}}
@@ -35,7 +35,7 @@ T_{\text{FPGA wait}}
 T_{\text{SPI receive}}
 +
 T_{\text{host overhead}}
-$$
+```
 
 The FPGA arithmetic may be fast, but SPI transfers and handshakes can dominate small workloads.
 
@@ -55,7 +55,7 @@ Using bit patterns avoids ambiguity from decimal formatting.
 
 The numerical difference between two floating-point values is measured using ULP distance:
 
-$$
+```math
 \text{ULP distance}(a,b)
 =
 \left|
@@ -63,7 +63,7 @@ $$
 -
 \text{orderedBits}(b)
 \right|
-$$
+```
 
 Interpretation:
 
@@ -99,19 +99,19 @@ F_CPU = 16 MHz
 
 Timer0 uses a prescaler of 64:
 
-$$
+```math
 \frac{16\text{ MHz}}{64}
 =
 250\text{ kHz}
-$$
+```
 
 Therefore, each timer tick is:
 
-$$
+```math
 \frac{1}{250000}
 =
 4\ \mu s
-$$
+```
 
 Timer0 generates a 1 ms interrupt. The timer library maintains:
 
@@ -121,13 +121,13 @@ static volatile uint32_t ms_ticks;
 
 The microsecond value is calculated approximately as:
 
-$$
+```math
 T_{\mu s}
 =
 1000 \times \text{milliseconds}
 +
 4 \times \text{timer ticks}
-$$
+```
 
 `Timer::micros()` disables interrupts briefly while reading the millisecond counter and timer counter so that the two values can be read consistently.
 
@@ -137,11 +137,11 @@ The timer has approximately 4 microsecond resolution. This means very short nati
 
 For this reason, benchmarks repeat operations many times:
 
-$$
+```math
 T_{\text{per operation}}
 =
 \frac{T_{\text{total}}}{N}
-$$
+```
 
 A long measurement interval reduces the relative impact of timer quantization.
 
@@ -152,11 +152,11 @@ wrap period. A raw subtraction was previously handled inconsistently and was
 the source of the earlier impossible sequential result near 46 million
 microseconds per operation.
 
-$$
+```math
 2^{32}-1
 =
 4{,}294{,}967{,}295
-$$
+```
 
 The native arithmetic loop must also contain a loop-carried dependency. Repeating
 `native_result = native_a + native_b` only overwrites the same value, allowing
@@ -215,28 +215,28 @@ The median is used because embedded timing can contain outliers caused by:
 
 For each path:
 
-$$
+```math
 T_{\text{per operation}}
 =
 \frac{T_{\text{median total}}}{230}
-$$
+```
 
 Speedup is:
 
-$$
+```math
 \text{Speedup}
 =
 \frac{T_{\text{baseline}}}{T_{\text{candidate}}}
-$$
+```
 
 For batch efficiency:
 
-$$
+```math
 \text{Batch improvement}
 =
 \frac{T_{\text{sequential FPGA}}}
 {T_{\text{batched FPGA}}}
-$$
+```
 
 ## Observed microbenchmark result
 
@@ -279,7 +279,7 @@ The displayed comparisons indicate:
 
 The main reason is fixed transaction overhead:
 
-$$
+```math
 T_{\text{sequential}}
 =
 N
@@ -288,7 +288,7 @@ T_{\text{transaction}}
 +
 T_{\text{arithmetic}}
 \right)
-$$
+```
 
 Batching reduces the number of transactions, which is enough for this corrected
 workload to beat native software.
@@ -349,7 +349,7 @@ RECEIVE
 
 The total phase estimate is:
 
-$$
+```math
 T_{\text{phase total}}
 =
 T_{\text{ready}}
@@ -359,13 +359,13 @@ T_{\text{send}}
 T_{\text{wait}}
 +
 T_{\text{receive}}
-$$
+```
 
 The microbenchmark accumulates timings over:
 
-$$
+```math
 230 \times 5 = 1150
-$$
+```
 
 transactions per operation.
 
@@ -373,13 +373,13 @@ The Python script displays the phase data if it is present.
 
 Profiling is useful for diagnosing where time is spent, but it adds calls to `Timer::micros()`. Therefore:
 
-$$
+```math
 T_{\text{profiled}}
 =
 T_{\text{normal}}
 +
 T_{\text{profiling overhead}}
-$$
+```
 
 Profiling should be enabled for diagnosis and disabled for final performance measurements.
 
@@ -422,7 +422,7 @@ The expected values are calculated using native AVR arithmetic and compared bit-
 
 The mismatch count is:
 
-$$
+```math
 M
 =
 \sum_{i=0}^{N-1}
@@ -430,7 +430,7 @@ M
 \left(
 \text{FPGA}_i \ne \text{Expected}_i
 \right)
-$$
+```
 
 ## Observed stress-test result
 
@@ -452,13 +452,13 @@ The timing result was:
 
 The division result gives approximately:
 
-$$
+```math
 \text{Speedup}_{\text{DIV}}
 =
 \frac{239.219}{101.781}
 \approx
 2.35\times
-$$
+```
 
 or approximately 57% less elapsed time.
 
@@ -565,64 +565,64 @@ This is a simple, understandable demonstration of an iterative numerical method.
 
 It calculates:
 
-$$
+```math
 \sqrt{2}
-$$
+```
 
 using Newton-Raphson.
 
 For:
 
-$$
+```math
 f(x)=x^2-2
-$$
+```
 
 the derivative is:
 
-$$
+```math
 f'(x)=2x
-$$
+```
 
 The Newton-Raphson update is:
 
-$$
+```math
 x_{n+1}
 =
 x_n-\frac{x_n^2-2}{2x_n}
-$$
+```
 
 which simplifies to:
 
-$$
+```math
 x_{n+1}
 =
 \frac{1}{2}
 \left(
 x_n+\frac{2}{x_n}
 \right)
-$$
+```
 
 The firmware uses the equivalent form:
 
-$$
+```math
 x_{n+1}
 =
 0.5x_n+\frac{1}{x_n}
-$$
+```
 
 Starting from:
 
-$$
+```math
 x_0=1
-$$
+```
 
 the sequence converges to:
 
-$$
+```math
 \sqrt{2}
 \approx
 1.414213562373095
-$$
+```
 
 ## Observed result
 
@@ -645,11 +645,11 @@ FPGA overhead:     7.50x
 
 Each iteration depends on the previous iteration:
 
-$$
+```math
 x_{n+1}
 \text{ depends on }
 x_n
-$$
+```
 
 Only the multiplication and division inside one iteration are independent. The addition must wait for them.
 
@@ -708,21 +708,21 @@ The complete scaling result was:
 
 The sequential FPGA path was:
 
-$$
+```math
 \frac{42504}{28120}
 \approx
 1.51\times
-$$
+```
 
 or approximately 33.8% faster than native.
 
 The fully batched path was:
 
-$$
+```math
 \frac{42504}{28584}
 \approx
 1.49\times
-$$
+```
 
 or approximately 32.7% faster.
 
@@ -756,45 +756,45 @@ This demonstrates solving a system of linear equations using Gauss-Jordan elimin
 
 The system is:
 
-$$
+```math
 3x+y=7
-$$
+```
 
-$$
+```math
 x+2y=4
-$$
+```
 
 The exact solution is:
 
-$$
+```math
 x=2,\qquad y=1
-$$
+```
 
 The firmware performs:
 
-$$
+```math
 a_{01}=\frac{A_{01}}{A_{00}}
-$$
+```
 
-$$
+```math
 b_0=\frac{B_0}{A_{00}}
-$$
+```
 
-$$
+```math
 a_{11}=A_{11}-A_{10}a_{01}
-$$
+```
 
-$$
+```math
 b_1=B_1-A_{10}b_0
-$$
+```
 
-$$
+```math
 y=\frac{b_1}{a_{11}}
-$$
+```
 
-$$
+```math
 x=b_0-a_{01}y
-$$
+```
 
 The demo reports every intermediate step, not only the final solution.
 
@@ -841,9 +841,9 @@ N = 2, 3, 4, 6, 8, 10
 
 Gauss-Jordan elimination has approximately cubic computational complexity:
 
-$$
+```math
 T(n)=O(n^3)
-$$
+```
 
 The benchmark compares:
 
@@ -876,21 +876,21 @@ The complete scaling result was:
 
 The sequential FPGA result was approximately:
 
-$$
+```math
 \frac{107868}{102572}
 \approx
 1.05\times
-$$
+```
 
 or 4.9% faster than native.
 
 The fully batched result was:
 
-$$
+```math
 \frac{107868}{112908}
 \approx
 0.95\times
-$$
+```
 
 so it was approximately 4.8% slower than native.
 
@@ -929,20 +929,20 @@ The Kalman benchmark evaluates a two-state constant-velocity filter.
 
 The state vector is:
 
-$$
+```math
 \mathbf{x}
 =
 \begin{bmatrix}
 \text{position}\\
 \text{velocity}
 \end{bmatrix}
-$$
+```
 
 Each filter state also contains covariance values:
 
-$$
+```math
 x,\quad v,\quad p_{00},\quad p_{01},\quad p_{11}
-$$
+```
 
 The benchmark executes 64 iterations and evaluates:
 
@@ -1053,19 +1053,19 @@ BATCH_ADD_US
 
 Then calculates:
 
-$$
+```math
 T_{\text{native/op}}
 =
 \frac{T_{\text{native total}}}{92}
-$$
+```
 
 and:
 
-$$
+```math
 \text{Batch speedup over sequential}
 =
 \frac{T_{\text{sequential}}}{T_{\text{batch}}}
-$$
+```
 
 The scripts also require completion markers such as:
 
@@ -1112,19 +1112,19 @@ Performance depends on:
 
 Small workloads often lose because:
 
-$$
+```math
 T_{\text{communication}}
 >
 T_{\text{arithmetic}}
-$$
+```
 
 Larger or more parallel workloads can win because:
 
-$$
+```math
 T_{\text{arithmetic}}
 \gg
 T_{\text{fixed communication}}
-$$
+```
 
 The strongest observed improvements were:
 
@@ -1139,13 +1139,13 @@ Batching is beneficial, but not automatically optimal.
 
 It reduces transaction overhead:
 
-$$
+```math
 T_{\text{batch}}
 =
 T_{\text{fixed}}
 +
 N \cdot T_{\text{per-result}}
-$$
+```
 
 However, batching can introduce:
 
