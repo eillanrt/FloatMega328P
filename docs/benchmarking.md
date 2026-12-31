@@ -1,5 +1,10 @@
 # FloatMega328P Verification and Benchmarking Summary
 
+Machine-readable benchmark and verification data is available in
+[results.csv](./results.csv) and summarized in [results.md](./results.md).
+The formatted spreadsheet is available as
+[benchmark_results.xlsx](https://cdn.eillanrt.com/projects/FloatMega328P/benchmark_results.xlsx).
+
 ## 1. Project purpose
 
 FloatMega328P is an FPGA coprocessor for double-precision floating-point arithmetic controlled by an ATmega328P.
