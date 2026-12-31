@@ -68,9 +68,10 @@ cd ATmega328P
 make flash-kalman PORT=COM9
 ```
 
-The firmware tests native AVR, hybrid-batched FPGA, and fully batched FPGA
-paths for 256 measurements. The validator reports exact mismatches and bounded
-ULP divergence.
+The firmware tests native AVR, sequential-FPGA, hybrid-batched FPGA, and fully
+batched FPGA paths across 1, 2, and 4 filters. Each filter runs for 64
+iterations, with 23 floating-point operations per step. The validator reports
+ULP divergence and FPGA status errors.
 
 ### Newton-Raphson
 
@@ -80,8 +81,9 @@ make flash-newton-raphson PORT=COM9
 make flash-newton-raphson-benchmark PORT=COM9
 ```
 
-The benchmark version evaluates four square roots, batches independent
-multiplication/division operations, and includes a batched addition stage.
+The benchmark version evaluates 1, 2, 4, 8, and 16 independent values for six
+iterations each. It batches independent multiplication/division operations and
+includes a batched addition stage.
 
 ### Gauss-Jordan
 

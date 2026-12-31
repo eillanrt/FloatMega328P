@@ -1,5 +1,10 @@
 # FloatMega328P Verification and Benchmarking Summary
 
+Machine-readable benchmark and verification data is available in
+[results.csv](./results.csv) and summarized in [results.md](./results.md).
+The formatted spreadsheet is available as
+[benchmark_results.xlsx](https://cdn.eillanrt.com/projects/FloatMega328P/benchmark_results.xlsx).
+
 ## 1. Project purpose
 
 FloatMega328P is an FPGA coprocessor for double-precision floating-point arithmetic controlled by an ATmega328P.
@@ -243,6 +248,23 @@ From the current microbenchmark output:
 | SUB | 102.487 μs | 97.478 μs | 87.739 μs |
 | MUL | 108.157 μs | 97.478 μs | 87.757 μs |
 | DIV | 228.730 μs | 97.722 μs | 88.974 μs |
+
+The result hex values matched the IEEE-754 Python reference:
+
+| Operation | Native / reference | Sequential FPGA | Batched FPGA |
+|---|---|---|---|
+| ADD | `0x4002000000000000` | `0x4002000000000000` | `0x4002000000000000` |
+| SUB | `0x4000000000000000` | `0x4000000000000000` | `0x4000000000000000` |
+| MUL | `0x4020000000000000` | `0x4020000000000000` | `0x4020000000000000` |
+| DIV | `0x4000000000000000` | `0x4000000000000000` | `0x4000000000000000` |
+
+For this workload, both FPGA execution paths were exact:
+
+| Metric | ADD | SUB | MUL | DIV |
+|---|---:|---:|---:|---:|
+| Sequential vs native | 1.05x | 1.05x | 1.11x | 2.34x |
+| Batch vs native | 1.17x | 1.17x | 1.23x | 2.57x |
+| Batch vs sequential | 1.11x | 1.11x | 1.11x | 1.10x |
 
 The displayed comparisons indicate:
 
@@ -500,6 +522,21 @@ The input distribution includes:
 - division-by-zero cases;
 - infinity and NaN combinations.
 
+The randomized run had the following scoreboard distribution:
+
+| Bin | Category | Count |
+|---|---|---:|
+| Bin 1 | Normal operands and operations | 82,621 |
+| Bin 2 | Operand A unsupported | 7,143 |
+| Bin 3 | Operand B unsupported | 7,378 |
+| Bin 4 | Both operands unsupported | 610 |
+| Bin 5 | Division by zero | 1,848 |
+
+The unsupported-bin cases included $+\infty$, $-\infty$, NaN, and subnormal
+values. Bin 4 was a combined category containing 610 mixed special-value
+operands. This run passed every transaction and produced no failed regression
+case.
+
 ## What can be inferred?
 
 The scoreboard provides strong evidence that:
@@ -657,7 +694,17 @@ For 16 values and 288 operations:
 | Native AVR | 42,504 μs |
 | Sequential FPGA | 28,120 μs |
 | Hybrid FPGA | 28,420 μs |
-| Fully batched FPGA | 28,596 μs |
+| Fully batched FPGA | 28,584 μs |
+
+The complete scaling result was:
+
+| Values | Operations | FPGA calls: seq/hybrid/batch | Native | Sequential | Hybrid | Batch | Seq/native | Hybrid/native | Batch/native | Batch/seq |
+|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| 1 | 18 | 18 / 12 / 12 | 2,664 μs | 1,780 μs | 1,972 μs | 2,124 μs | 1.50x | 1.35x | 1.25x | 0.84x |
+| 2 | 36 | 36 / 16 / 12 | 5,292 μs | 3,536 μs | 3,728 μs | 3,876 μs | 1.50x | 1.42x | 1.37x | 0.91x |
+| 4 | 72 | 72 / 30 / 12 | 10,656 μs | 7,048 μs | 7,232 μs | 7,384 μs | 1.51x | 1.47x | 1.44x | 0.96x |
+| 8 | 144 | 144 / 54 / 18 | 21,256 μs | 14,072 μs | 14,248 μs | 14,400 μs | 1.51x | 1.49x | 1.48x | 0.94x |
+| 16 | 288 | 288 / 108 / 18 | 42,504 μs | 28,120 μs | 28,420 μs | 28,584 μs | 1.51x | 1.50x | 1.49x | 0.98x |
 
 The sequential FPGA path was:
 
@@ -672,7 +719,7 @@ or approximately 33.8% faster than native.
 The fully batched path was:
 
 $$
-\frac{42504}{28596}
+\frac{42504}{28584}
 \approx
 1.49\times
 $$
@@ -811,15 +858,26 @@ For \(N=10\) and 1045 operations:
 
 | Path | Time |
 |---|---:|
-| Native AVR | 107,864 μs |
+| Native AVR | 107,868 μs |
 | Sequential FPGA | 102,572 μs |
 | Hybrid FPGA | 105,412 μs |
-| Fully batched FPGA | 112,992 μs |
+| Fully batched FPGA | 112,908 μs |
+
+The complete scaling result was:
+
+| $N$ | Operations | FPGA calls: seq/hybrid/batch | Native | Sequential | Hybrid | Batch |
+|---:|---:|---:|---:|---:|---:|---:|
+| 2 | 9 | 9 / 6 / 6 | 984 μs | 904 μs | 976 μs | 1,124 μs |
+| 3 | 30 | 30 / 18 / 12 | 3,138 μs | 1,372 μs | 1,372 μs | 1,484 μs |
+| 4 | 70 | 70 / 30 / 12 | 7,480 μs | 6,908 μs | 7,280 μs | 7,760 μs |
+| 6 | 231 | 231 / 72 / 42 | 24,812 μs | 22,742 μs | 23,652 μs | 23,632 μs |
+| 8 | 540 | 540 / 340 / 42 | 56,572 μs | 53,048 μs | 53,048 μs | 54,796 μs |
+| 10 | 1045 | 1045 / 640 / 70 | 107,868 μs | 102,572 μs | 105,412 μs | 112,908 μs |
 
 The sequential FPGA result was approximately:
 
 $$
-\frac{107864}{102572}
+\frac{107868}{102572}
 \approx
 1.05\times
 $$
@@ -829,7 +887,7 @@ or 4.9% faster than native.
 The fully batched result was:
 
 $$
-\frac{107864}{112992}
+\frac{107868}{112908}
 \approx
 0.95\times
 $$
@@ -910,7 +968,15 @@ For four filters and 5888 operations:
 | Native AVR | 663,248 μs |
 | Sequential FPGA | 581,848 μs |
 | Hybrid FPGA | 576,904 μs |
-| Fully batched FPGA | 682,112 μs |
+| Fully batched FPGA | 681,744 μs |
+
+The complete filter-scaling result was:
+
+| Filters | Operations | FPGA calls: seq/hybrid/batch | Native | Sequential | Hybrid | Batch |
+|---:|---:|---:|---:|---:|---:|---:|
+| 1 | 1,472 | 1472 / 1152 / 512 | 165,832 μs | 145,520 μs | 144,292 μs | 179,020 μs |
+| 2 | 2,944 | 2944 / 2304 / 512 | 312,660 μs | 290,960 μs | 288,496 μs | 346,600 μs |
+| 4 | 5,888 | 5888 / 4608 / 896 | 663,244 μs | 581,848 μs | 576,904 μs | 681,744 μs |
 
 Relative to native:
 
