@@ -162,10 +162,11 @@ cd ATmega328P
 make flash-newton-raphson-benchmark
 ```
 
-This version calculates four square roots and uses `execute_batch()` for
+This version evaluates 1, 2, 4, 8, and 16 independent values for six iterations
+each. Targets repeat the pattern 2 through 10. It uses `execute_batch()` for
 independent multiplication/division stages and, in the fully batched variant,
-the additions. It is intended for throughput comparison rather than step-by-step
-explanation.
+the additions. It is intended for throughput comparison rather than
+step-by-step explanation.
 
 ## Additional application benchmarks
 

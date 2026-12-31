@@ -440,9 +440,9 @@ For throughput testing across independent calculations, use:
 make flash-newton-raphson-benchmark
 ```
 
-This batches independent multiplication and division operations for four
-square roots, with up to 16 operations per batch. The benchmark variant also
-batches the independent additions instead of keeping them individual.
+This evaluates 1, 2, 4, 8, and 16 independent values for six iterations each.
+It batches independent multiplication and division operations, with up to 16
+operations per batch, and the fully batched variant also batches additions.
 
 ### 3. Run randomized verification
 

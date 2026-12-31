@@ -237,7 +237,7 @@ helpers before treating the returned 64-bit value as valid.
 
 The RTL has four main jobs:
 
-1. synchronize the SPI clock, chip select, and MOSI into the FPGA clock
+1. synchronize the SPI clock, chip select, and MOSI into the 50 MHz FPGA clock
    domain;
 2. assemble a complete 136-bit command packet;
 3. select the add/subtract or multiply/divide datapath and wait for its valid
@@ -246,12 +246,13 @@ The RTL has four main jobs:
    out over SPI.
 
 The add/subtract datapath is pipelined. The multiply/divide datapath is shared
-and iterative. A watchdog prevents a stuck multiply/divide operation from
-waiting forever; the watchdog returns a zero result with status `0x80`.
+and iterative. The source implementation does not define an arithmetic watchdog
+status; host result-ready timeouts are reported locally by the ATmega328P.
 
 The RTL can process a batch of packets through its input and output FIFOs.
-That capability is useful for hardware verification, but the current Arduino
-library still follows the simpler one-command/one-result sequence.
+The Arduino host library supports both a blocking one-command/one-result API
+and `execute_batch()`, which submits 1 to 50 packets and reads the same number
+of 72-bit result frames.
 
 ### 8.1 Clock domains and CDC
 
@@ -261,10 +262,8 @@ The FPGA design contains two relevant clock domains:
 - the FPU control and arithmetic datapath are driven by the FPGA system clock.
 
 These clocks are asynchronous to one another. SPI-side packet capture and
-result shifting must therefore cross a clock-domain boundary through
-dual-clock (asynchronous) FIFOs rather than ordinary single-clock registers.
-The FPU datapath itself remains in one system-clock domain and does not require
-internal CDC logic.
+result shifting are synchronized with the 50 MHz FPGA system clock. The input
+and output FIFO modules themselves operate in that top-level clock domain.
 
 The handshake signals also cross between devices. The command-start request is
 synchronized into the FPGA clock domain. FPGA-to-Arduino readiness signals are
@@ -273,8 +272,7 @@ pulse must not be used as the only indication of a completed result.
 
 ### 8.2 FIFO buffering
 
-The design uses two small on-chip queues, nominally approximately eight entries
-each:
+The design uses two on-chip queues, each with 64 entries:
 
 1. an input FIFO stores complete command packets received from the SPI side;
 2. an output FIFO stores status-plus-result frames waiting to be read by SPI.
@@ -290,32 +288,23 @@ that transaction.
 
 ### 8.3 Floating-point datapaths and pipeline depth
 
-The add/subtract path is implemented with the FloPoCo
-`FPAdd_11_52_Freq300_uid2` core and is designed as a six-cycle pipeline.
-The multiply path uses `FPMult_11_52_uid2_Freq765_uid3` and is designed as an
-eight-cycle pipeline. These pipeline depths are implementation details and
-must not be confused with the complete SPI round-trip latency.
+The add/subtract wrapper uses a latency parameter of six cycles. The multiply
+and divide wrapper instantiates a shared mantissa multiplier whose configured
+pipeline latency is four cycles. These datapath details must not be confused
+with the complete SPI round-trip latency.
 
 Division reuses the shared multiply datapath through Newton-Raphson iteration
-instead of instantiating a separate full divider. The current implementation
-uses:
-
-- four iterations;
-- a UQ4.60 fixed-point reciprocal representation;
-- a minimax linear seed with `C0` approximately equal to `1.457`; and
-- no special-case branching inside the iterative core datapath.
+instead of instantiating a separate full divider. The reciprocal seed is
+`C0 - C1 * M_b`, with `C0 = 24/17` and `C1 = 8/17`, and the number of
+Newton-Raphson stages is calculated automatically to reach the mantissa
+precision.
 
 Unsupported operands, divide-by-zero handling, underflow, and overflow are
 resolved according to the externally visible rules in
-[Section 6](#6-arithmetic-behavior). The watchdog in the multiply/divide
-control path aborts an operation that does not complete within its allowed
-window and returns a zero result with status `0x80`.
-
-FloPoCo frequency targets are intentionally over-targeted in the generated
-cores. With the `DummyFPGA` target model, low or realistic frequency targets
-can produce zero-cycle combinational cores. The higher generator targets are
-used to force the required registered pipeline structure; final timing must
-still be checked using the actual FPGA synthesis and timing tools.
+[Section 6](#6-arithmetic-behavior). The lower-level core has no source-defined
+`0x80` watchdog status. Operation timeouts are handled by the ATmega328P host
+as status `0xFF`, and hardware start/result behavior must be checked by the
+board-level verification tools.
 
 ### 8.4 Throughput and latency measurements
 
@@ -328,9 +317,7 @@ Measurements must distinguish:
 
 These values must not be combined when reporting datapath performance. SPI
 bandwidth can dominate system throughput even when the FPU is substantially
-faster. For example, at a 1 MHz SPI clock, the packet and response framing
-places a practical upper bound of roughly 5,200 sequential operations per
-second, independent of the internal arithmetic pipeline speed.
+faster.
 
 Verification should measure sequential and batch modes separately. Both modes
 use the same hardware; only the host submission pattern changes:
@@ -457,7 +444,7 @@ The initial design is intentionally limited:
 - no full IEEE 754 special-case behavior is required;
 - no selectable rounding modes are required;
 - division favors a simple iterative implementation over maximum throughput;
-- the target operating range is approximately 50 to 100 MHz;
+- the implemented FPGA top-level clock is 50 MHz;
 - the supported recovery from a broken transaction is the shared system reset.
 
 These limits keep the project understandable, synthesizable, and suitable for
